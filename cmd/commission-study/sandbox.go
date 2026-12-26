@@ -71,25 +71,47 @@ func runSandbox(ds Dataset, _ Options) ([]Section, error) {
 			own = append(own, r)
 		}
 	}
-	groups := groupRuns(own)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d finished lab commissions: %d on a repo of their own, in %d groups (request and arm), and %d sharing one repo. %d work items of the lab snapshot were left out (not finished, cancelled or without cost). Claude config: %s.\n\n",
-		len(runs), len(own), len(groups), len(shared), len(ds.Left), strings.Join(modes(runs), ", "))
+	fmt.Fprintf(&b, "%d finished lab commissions: %d on a repo of their own and %d sharing one repo. %d work items of the lab snapshot were left out (not finished, cancelled or without cost). Claude config: %s.\n\n",
+		len(runs), len(own), len(shared), len(ds.Left), strings.Join(modes(runs), ", "))
 	fmt.Fprintf(&b, "Each total equals planning + master + builders + reviewers of the merged pieces for %d of %d commissions.\n\n",
 		countAdding(runs), len(runs))
-	if len(groups) > 0 {
-		b.WriteString(noiseReport(groups))
-	}
-	if len(shared) > 0 {
-		b.WriteString(overlapReport(groupRuns(shared), groups))
+	switch {
+	case len(own) == 0:
+		b.WriteString(noiseReport(groupRuns(shared), sharedIntro))
+		b.WriteString(cleanRerun)
+	case len(shared) == 0:
+		b.WriteString(noiseReport(groupRuns(own), ownIntro))
+	default:
+		b.WriteString(noiseReport(groupRuns(own), ownIntro))
+		b.WriteString(overlapReport(groupRuns(shared), groupRuns(own)))
 	}
 	return []Section{{Topic: "sandbox", Title: "Sandbox: run-to-run noise", Body: b.String()}}, nil
 }
 
-// noiseReport is the per-group table, the pooled noise floor and the pilots of independent runs.
-func noiseReport(groups []labGroup) string {
+// What the runs the noise is measured on are: independent replicates, or, when the lab has none,
+// the confounded runs on a shared repo.
+const (
+	ownIntro    = "Commissions on a repo of their own: independent replicates."
+	sharedIntro = "**Confounded.** These commissions ran 4 at a time on one shared repo, so Guild flagged them to each other as overlapping work and their masters coordinated (scripts/commission-lab/runs.md has the overlap notices and the runs that needed a nudge). Their spread is not clean run-to-run noise: overlap and coordination add spread of their own, so read σ and the floor below as a rough upper bound."
+)
+
+// cleanRerun is how to measure the clean floor when no commission ran on a repo of its own.
+const cleanRerun = `
+## Clean rerun
+
+No commission ran on a repo of its own yet. Its result replaces the upper bound above:
+
+    scripts/commission-lab.sh run            # prints LAB=...; or run again in a lab: run LAB
+    go run ./cmd/commission-study -db LAB/lab-snap.db -study sandbox -out docs/commission-study
+    scripts/commission-lab.sh down LAB
+`
+
+// noiseReport is the per-group table, the pooled noise floor and the pilots of the runs, after
+// intro says what they are.
+func noiseReport(groups []labGroup, intro string) string {
 	var b strings.Builder
-	b.WriteString("## Per group\n\nCommissions on a repo of their own. Median (range) of each measure; σ is the standard deviation of the log across replicates (≈ the coefficient of variation).\n\n")
+	b.WriteString("## Per group\n\n" + intro + " Median (range) of each measure; σ is the standard deviation of the log across replicates (≈ the coefficient of variation).\n\n")
 	b.WriteString(groupTable(groups))
 	b.WriteString("\n## Noise floor\n\n")
 	b.WriteString(floorTable(groups))

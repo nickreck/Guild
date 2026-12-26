@@ -113,17 +113,29 @@ func TestRunSandboxComparesRunsOnASharedRepoApart(t *testing.T) {
 		t.Fatalf("want the noise floor, then the overlap run:\n%s", body)
 	}
 	for _, want := range []string{
-		"12 finished lab commissions: 9 on a repo of their own, in 3 groups (request and arm), and 3 sharing one repo.",
+		"12 finished lab commissions: 9 on a repo of their own and 3 sharing one repo.",
 		"| total cost ($) | 0.300 | 6 | ×1.22 |",
 		"| R1 preset | 3 | 3 | 3.00 | 1.00 | ×3.00 | 50.0 | 100 | ×0.500 |",
+		"independent replicates",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the section lacks %q:\n%s", want, body)
 		}
 	}
-	onlyShared := sandboxBody(t, labGroupOf("lab R1 preset", " cfg=real", 3e6, 3000))
-	if strings.Contains(onlyShared, "## Noise floor") || !strings.Contains(onlyShared, "| R1 preset | 3 | 0 | 3.00 | n/a | n/a |") {
-		t.Errorf("runs on a shared repo alone must give no noise floor:\n%s", onlyShared)
+	if strings.Contains(body, "**Confounded.**") || strings.Contains(body, "## Clean rerun") {
+		t.Errorf("independent runs were labelled confounded:\n%s", body)
+	}
+}
+
+func TestRunSandboxLabelsAFloorFromASharedRepoOnlyAsConfounded(t *testing.T) {
+	body := sandboxBody(t, labGroupOf("lab R1 preset", " cfg=real", 3e6, 3000))
+	for _, want := range []string{"**Confounded.**", "rough upper bound", "| total cost ($) | 0.300 | 2 | ×1.22 |", "## Clean rerun"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the section lacks %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "## Overlap run") || strings.Contains(body, "independent replicates") {
+		t.Errorf("runs on a shared repo alone were compared or called independent:\n%s", body)
 	}
 }
 
