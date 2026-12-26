@@ -62,7 +62,7 @@ func wantRecovered(t *testing.T, cs []Commission, target Target, p Predictor) {
 func TestLogLinearRecoversAKnownModel(t *testing.T) {
 	cs := costHistory(40)
 	for i := range cs {
-		f := kickoffFeatures(cs[i])
+		f, _ := kickoffFeatures(cs[i])
 		cs[i].TotalMicros = int64(1e6 * math.Exp(0.8*f[0]+0.5*f[1]-0.1*f[2]+0.05*f[3]+0.2*f[4]))
 	}
 	wantRecovered(t, cs, totalCost, ridge("kickoff log-linear", totalCost, kickoffFeatures))
@@ -73,6 +73,41 @@ func TestLogLinearWithTooFewCommissionsPredictsNothing(t *testing.T) {
 	l.Fit(costHistory(3))
 	if f := l.Predict(costCommission(9, 1)); f.P50 != 0 {
 		t.Errorf("a model fitted on 3 commissions for 5 features predicted %+v", f)
+	}
+}
+
+func TestCommissionModelsSkipACommissionMissingWhatTheyNeed(t *testing.T) {
+	broken := map[string]func(*Commission){
+		"no pieces":       func(c *Commission) { c.Pieces = nil },
+		"no plan time":    func(c *Commission) { c.PlanSec = 0 },
+		"no planner rate": func(c *Commission) { c.PlannerRatio = 0 },
+	}
+	for name, breakIt := range broken {
+		t.Run(name, func(t *testing.T) {
+			cs := costHistory(30)
+			breakIt(&cs[0])
+			for _, f := range []features{kickoffFeatures, approvalFeatures, sizeFeatures, sizePlanTimeFeatures,
+				sizePlanTimeDependsFeatures} {
+				if _, ok := f(cs[0]); ok {
+					t.Error("a feature function took the commission")
+				}
+			}
+			l := &logLinear{name: "l", target: totalCost, features: approvalFeatures, lambda: 1}
+			l.Fit(cs)
+			if !l.ok || math.IsNaN(l.model.Sigma) {
+				t.Fatalf("the model did not fit on the others: %+v", l.model)
+			}
+			if f := l.Predict(cs[0]); f.P50 != 0 {
+				t.Errorf("the commission was forecast %+v", f)
+			}
+			if f := (&servedMaster{model: l.model}).Predict(cs[0]); f.P50 != 0 {
+				t.Errorf("the served master forecast it %+v", f)
+			}
+			r := Evaluate(cs, totalCost, ridge("r", totalCost, approvalFeatures))
+			if r.N != len(cs)-1 || math.IsNaN(r.Miss) {
+				t.Errorf("scored %d of %d with miss %v, want every other commission scored", r.N, len(cs), r.Miss)
+			}
+		})
 	}
 }
 
@@ -97,7 +132,7 @@ func TestServedMasterRecoversAKnownModel(t *testing.T) {
 func TestApprovalLogLinearPlusPlanRecoversAKnownModel(t *testing.T) {
 	cs := costHistory(40)
 	for i := range cs {
-		f := approvalFeatures(cs[i])
+		f, _ := approvalFeatures(cs[i])
 		cs[i].TotalMicros = cs[i].PlanMicros + int64(math.Exp(1.1*f[0]-0.2*f[1]+0.05*f[2]+0.3*f[3]))
 	}
 	wantRecovered(t, cs, totalCost, plusPlan{ridge("commission log-linear", afterPlan, approvalFeatures)})
@@ -278,10 +313,14 @@ func TestRunCostWritesEveryMomentAndIsTheSameEveryRun(t *testing.T) {
 	for _, want := range []string{"## At kickoff", "## At plan approval", "## Mid-flight, after 1 merged piece\n",
 		"## Mid-flight, after 2 merged pieces", "## Mid-flight, after 3 merged pieces", "## Calibration",
 		"Verdict (kickoff, total cost)", "Verdict (approval, total cost)", "Verdict (mid-flight k=3)",
-		"95% interval", "Shared commissions: 24.", "width for 70%"} {
+		"95% interval", "Shared commissions: 24.", "width for 70%", "served pieces refit (no correction) ", "κ=16.0 ",
+		"nested: served set or commission log-linear"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}
+	}
+	if strings.Index(page, "Verdict (approval, total cost)") > strings.Index(page, "### Master after planning") {
+		t.Error("the approval verdict comes after the master's table, not straight after its own")
 	}
 	if strings.Contains(page, "%!") {
 		t.Error("the page holds a formatting error")

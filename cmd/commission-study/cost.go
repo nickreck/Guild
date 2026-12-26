@@ -16,8 +16,9 @@ import (
 // costLambdas are the ridge strengths a commission-level log-linear model chooses among, nested.
 var costLambdas = []float64{0.3, 1, 3, 10}
 
-// midFlightKappas are the shrinkage strengths the mid-flight correction chooses among, nested.
-var midFlightKappas = []float64{0.5, 1, 2, 4}
+// midFlightKappas are the shrinkage strengths the mid-flight correction chooses among, nested
+// beside no correction.
+var midFlightKappas = []float64{0.5, 1, 2, 4, 8, 16}
 
 // midFlightKs are how many merged pieces the mid-flight correction has seen.
 var midFlightKs = []int{1, 2, 3}
@@ -83,16 +84,26 @@ func guessOrTwo(c Commission) float64 {
 	return float64(c.GuessPieces)
 }
 
+// modelled reports whether a commission has what the commission models need: a merged piece, a
+// planning time and a planner price ratio. One without them is skipped, never fed a log of 0.
+func modelled(c Commission) bool { return len(c.Pieces) > 0 && c.PlanSec > 0 && c.PlannerRatio > 0 }
+
+// features are a commission's features for a model; ok is false when it lacks one.
+type features func(Commission) (x []float64, ok bool)
+
 // kickoffFeatures are what is known when a commission starts.
-func kickoffFeatures(c Commission) []float64 {
+func kickoffFeatures(c Commission) ([]float64, bool) {
 	return []float64{math.Log(guessOrTwo(c)), math.Log(c.PlannerRatio), float64(c.DiscoveryDial), float64(c.PlanDetailDial),
-		float64(c.Repos)}
+		float64(c.Repos)}, modelled(c)
 }
 
 // approvalFeatures are what is known of a plan when it is approved: the routing estimates its
 // pieces were given, how long planning took, how many dependencies the pieces have and the share
 // of them an opus model reviews.
-func approvalFeatures(c Commission) []float64 {
+func approvalFeatures(c Commission) ([]float64, bool) {
+	if !modelled(c) {
+		return nil, false
+	}
 	var estimate, depends, opus float64
 	for _, p := range c.Pieces {
 		estimate += math.Sqrt(float64(p.EstLowMicros) * float64(p.EstHighMicros))
@@ -101,23 +112,25 @@ func approvalFeatures(c Commission) []float64 {
 			opus++
 		}
 	}
-	return []float64{math.Log(estimate), math.Log(float64(c.PlanSec)), depends, opus / float64(len(c.Pieces))}
+	return []float64{math.Log(estimate), math.Log(float64(c.PlanSec)), depends, opus / float64(len(c.Pieces))}, estimate > 0
 }
 
-func sizeFeatures(c Commission) []float64 {
-	return []float64{math.Log(float64(len(c.Pieces))), math.Log(c.PlannerRatio)}
+func sizeFeatures(c Commission) ([]float64, bool) {
+	return []float64{math.Log(float64(len(c.Pieces))), math.Log(c.PlannerRatio)}, modelled(c)
 }
 
-func sizePlanTimeFeatures(c Commission) []float64 {
-	return append(sizeFeatures(c), math.Log(float64(c.PlanSec)))
+func sizePlanTimeFeatures(c Commission) ([]float64, bool) {
+	x, ok := sizeFeatures(c)
+	return append(x, math.Log(float64(c.PlanSec))), ok
 }
 
-func sizePlanTimeDependsFeatures(c Commission) []float64 {
+func sizePlanTimeDependsFeatures(c Commission) ([]float64, bool) {
+	x, ok := sizePlanTimeFeatures(c)
 	depends := 0.0
 	for _, p := range c.Pieces {
 		depends += float64(p.DependsOn)
 	}
-	return append(sizePlanTimeFeatures(c), depends)
+	return append(x, depends), ok
 }
 
 // logLinear is a ridge log-linear model of a target on a commission's features, each scaled by
@@ -125,7 +138,7 @@ func sizePlanTimeDependsFeatures(c Commission) []float64 {
 type logLinear struct {
 	name     string
 	target   Target
-	features func(Commission) []float64
+	features features
 	lambda   float64
 	scale    []float64
 	model    forecast.LogModel
@@ -135,12 +148,15 @@ type logLinear struct {
 func (l *logLinear) Name() string { return l.name }
 
 func (l *logLinear) Fit(train []Commission) {
-	train = having(train, l.target)
-	raw := make([][]float64, len(train))
-	y := make([]float64, len(train))
-	for i, c := range train {
-		raw[i] = l.features(c)
-		y[i], _ = l.target.Of(c)
+	var raw [][]float64
+	var y []float64
+	for _, c := range having(train, l.target) {
+		x, ok := l.features(c)
+		if !ok {
+			continue
+		}
+		amount, _ := l.target.Of(c)
+		raw, y = append(raw, x), append(y, amount)
 	}
 	l.scale = scales(raw)
 	x := make([][]float64, len(raw))
@@ -182,10 +198,11 @@ func (l *logLinear) scaled(features []float64) []float64 {
 }
 
 func (l *logLinear) Predict(c Commission) Forecast {
-	if !l.ok {
+	x, ok := l.features(c)
+	if !l.ok || !ok {
 		return Forecast{}
 	}
-	return spread(l.model.Median(l.scaled(l.features(c))), l.model.Sigma)
+	return spread(l.model.Median(l.scaled(x)), l.model.Sigma)
 }
 
 // spread is a P50 with the range a log-normal miss of sigma gives.
@@ -197,7 +214,7 @@ func spread(p50, sigma float64) Forecast {
 func sq(x float64) float64 { return x * x }
 
 // ridge is a log-linear model of the target whose lambda is chosen among costLambdas, nested.
-func ridge(label string, target Target, features func(Commission) []float64) *picks {
+func ridge(label string, target Target, features features) *picks {
 	cands := make([]Predictor, len(costLambdas))
 	for i, lambda := range costLambdas {
 		cands[i] = &logLinear{name: "λ=" + num(lambda), target: target, features: features, lambda: lambda}
@@ -295,6 +312,9 @@ type servedMaster struct{ model forecast.LogModel }
 func (s *servedMaster) Name() string           { return "served master refit" }
 func (s *servedMaster) Fit(train []Commission) { s.model = commissionModels(train).Master }
 func (s *servedMaster) Predict(c Commission) Forecast {
+	if !modelled(c) {
+		return Forecast{}
+	}
 	usd := s.model.Median([]float64{1, math.Log(float64(len(c.Pieces)))}) * c.PlannerRatio
 	return spread(usd*1e6, s.model.Sigma)
 }
@@ -325,7 +345,7 @@ func piecesOnly(ratio forecast.PriceRatio) forecast.PriceRatio {
 
 func (m *midFlight) Name() string {
 	if math.IsInf(m.kappa, 1) {
-		return "served pieces refit"
+		return "served pieces refit (no correction)"
 	}
 	return "κ=" + num(m.kappa)
 }
@@ -443,7 +463,7 @@ type costReport struct {
 	best []calibrated
 }
 
-// calibrated is the best predictor of one moment, for the calibration table.
+// calibrated is the nested winner of one moment, for the calibration table.
 type calibrated struct {
 	moment string
 	result Result
@@ -462,20 +482,13 @@ func (r *costReport) compare(base Result, cands ...Result) {
 	r.printf("\n")
 }
 
-// verdict is the plain verdict of a moment: the candidate with the lowest miss against the
-// baseline. The moment's best predictor, the baseline included, is noted for the calibration
-// table.
-func (r *costReport) verdict(moment string, base Result, cands ...Result) {
-	best := lowestMiss(cands)
-	_, lo, hi := Compare(best, base, r.seed)
-	r.printf("**Verdict (%s):** the best candidate, %s, misses by ×%s against ×%s for %s: %s.\n\n", moment, best.Predictor,
-		num(best.Miss), num(base.Miss), base.Predictor, verdict(lo, hi))
-	r.best = append(r.best, calibrated{moment, lowestMiss([]Result{base, best})})
-}
-
-// lowestMiss is the result with the lowest median miss, the first of a tie.
-func lowestMiss(rs []Result) Result {
-	return slices.MinFunc(rs, func(a, b Result) int { return cmp.Compare(a.Miss, b.Miss) })
+// verdict is the plain verdict of a moment: its nested winner, chosen out of sample, against the
+// baseline. The winner is noted for the calibration table.
+func (r *costReport) verdict(moment string, base, winner Result) {
+	_, lo, hi := Compare(winner, base, r.seed)
+	r.printf("**Verdict (%s):** %s, chosen inside each fold, misses by ×%s against ×%s for %s: %s.\n\n", moment,
+		winner.Predictor, num(winner.Miss), num(base.Miss), base.Predictor, verdict(lo, hi))
+	r.best = append(r.best, calibrated{moment, winner})
 }
 
 // runCost studies a commission's total cost at kickoff, at plan approval and mid-flight.
@@ -523,10 +536,12 @@ func (r *costReport) intro() {
 		"resample in which the baseline is exact is dropped. A candidate beats the baseline only when the whole interval "+
 		"is below 1.\n\n", bootstrapResamples)
 	r.printf("Data: %d commissions, %d merged pieces. %d carry a planning estimate, %d a recorded approval forecast. "+
-		"%d pieces were regraded after the first plan. %d commissions have more planned pieces than merged ones.\n\n",
+		"%d pieces were regraded after the first plan. %d commissions have more planned pieces than merged ones. "+
+		"%d lack a merged piece, a planning time or a planner price ratio and are skipped by the commission models.\n\n",
 		len(cs), pieces, count(func(c Commission) bool { return c.PlanningP50Micros > 0 }),
 		count(func(c Commission) bool { return c.ForecastP50Micros > 0 }), regraded,
-		count(func(c Commission) bool { return len(c.Graph.Pieces) > len(c.Pieces) }))
+		count(func(c Commission) bool { return len(c.Graph.Pieces) > len(c.Pieces) }),
+		count(func(c Commission) bool { return !modelled(c) }))
 }
 
 func (r *costReport) kickoff() {
@@ -585,12 +600,18 @@ func (r *costReport) approval() {
 	commission := r.eval(totalCost, plusPlan{ridge("commission log-linear", afterPlan, approvalFeatures)})
 	median := r.eval(totalCost, MedianOf(totalCost))
 	recorded := r.eval(totalCost, Recorded("recorded approval forecast + plan cost (too few for a verdict)", recordedApproval))
-	r.printf("%s\n", resultTable(append(rows, baseline, first, commission, median, recorded)))
+	choice := pick("nested: served set or commission log-linear", totalCost,
+		append(servedSets(), plusPlan{ridge("commission log-linear", afterPlan, approvalFeatures)}))
+	winner := r.eval(totalCost, choice)
+	r.printf("%s\n", resultTable(append(rows, baseline, first, commission, winner, median, recorded)))
 	r.printf("The commission log-linear model predicts the cost after planning from the log of the summed routing " +
 		"estimates of the pieces, the log of the planning time, the summed dependencies and the share of pieces an " +
-		"opus model reviews, and adds what planning cost.\n\n")
-	r.compare(baseline, append(rows, first, commission, median)...)
+		"opus model reviews, and adds what planning cost. The nested choice picks, inside each fold, among the three " +
+		"served sets and the commission log-linear model.\n\n")
+	r.compare(baseline, append(rows, first, commission, winner, median)...)
 	r.printf("%s\n\n", nested.line())
+	r.printf("%s\n\n", choice.line())
+	r.verdict("approval, total cost", baseline, winner)
 
 	r.printf("### Master after planning\n\n")
 	master := r.eval(masterCost, &servedMaster{})
@@ -608,7 +629,6 @@ func (r *costReport) approval() {
 	piecesMedian := r.eval(piecesCost, MedianOf(piecesCost))
 	r.printf("%s\n", resultTable([]Result{pieces, piecesMedian}))
 	r.compare(pieces, piecesMedian)
-	r.verdict("approval, total cost", baseline, append(rows, first, commission)...)
 }
 
 func (r *costReport) midFlight(k int) {
@@ -616,14 +636,14 @@ func (r *costReport) midFlight(k int) {
 	r.printf("## Mid-flight, after %s\n\n", mergedPieces(k))
 	r.printf("Scored on commissions with more pieces than %d, on what the remaining pieces' builders and reviewers "+
 		"cost. The baseline forecasts them with the served piece models (base set) refitted on the other commissions. "+
-		"The correction scales that by exp(mean log miss of the first %s · %d/(%d+κ)), κ chosen among 0.5, 1, 2 "+
-		"and 4.\n\n", k, mergedPieces(k), k, k)
+		"The correction scales that by exp(mean log miss of the first %s · %d/(%d+κ)). The nested choice picks, inside "+
+		"each fold, no correction or κ among 0.5, 1, 2, 4, 8 and 16 (a tie goes to no correction).\n\n", k, mergedPieces(k), k, k)
 	baseline := r.eval(target, newMidFlight(k, noCorrection))
-	cands := make([]Predictor, len(midFlightKappas))
-	for i, kappa := range midFlightKappas {
-		cands[i] = newMidFlight(k, kappa)
+	cands := []Predictor{newMidFlight(k, noCorrection)}
+	for _, kappa := range midFlightKappas {
+		cands = append(cands, newMidFlight(k, kappa))
 	}
-	corrected := pick("corrected (nested κ)", target, cands)
+	corrected := pick("nested correction", target, cands)
 	result := r.eval(target, corrected)
 	r.printf("%s\n", resultTable([]Result{baseline, result, r.eval(target, MedianOf(target))}))
 	r.compare(baseline, result)
@@ -640,7 +660,7 @@ func mergedPieces(k int) string {
 
 func (r *costReport) calibration() {
 	r.printf("## Calibration\n\n")
-	r.printf("For the best predictor of each moment (its baseline included): the share of actuals inside its P15–P85 range, and the factor its " +
+	r.printf("For the nested choice of each moment: the share of actuals inside its P15–P85 range, and the factor its " +
 		"ranges would have to be widened by (in log terms, around the P50) to hold 70%%.\n\n")
 	rows := make([][]string, 0, len(r.best))
 	for _, b := range r.best {
