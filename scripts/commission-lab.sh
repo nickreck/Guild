@@ -2,24 +2,27 @@
 # Runs small Haiku commissions on a throwaway guild, to measure how much a commission's cost and
 # time vary from run to run (docs/commission-study/sandbox.md).
 #
-#   scripts/commission-lab.sh smoke     one commission (R1, preset), to check the environment
-#   scripts/commission-lab.sh run       every arm of scripts/commission-lab/arms.txt, 3 times each
-#   scripts/commission-lab.sh down LAB  stops what is left of a lab and deletes its folder
+#   scripts/commission-lab.sh smoke [LAB]  one commission (R1, preset), to check the environment
+#   scripts/commission-lab.sh run [LAB]    every arm of scripts/commission-lab/arms.txt, 3 times each
+#   scripts/commission-lab.sh down LAB     stops what is left of a lab and deletes its folder
 #
 # smoke and run make a new folder LAB=$(mktemp -d /tmp/cl.XXXXXX) (COMMISSION_LAB_PARENT changes
-# /tmp), with the guild home in $LAB/h, the fixture repo in $LAB/code/lab and the binary in
-# $LAB/bin. The daemon runs under env -i (nothing of the calling guild session leaks in) with
+# /tmp), or run again in a LAB they made earlier, so one snapshot holds both runs. The guild home
+# is $LAB/h and the binary $LAB/bin/guild; each commission gets its own copy of the fixture repo
+# in $LAB/code (commissions sharing a repo see each other as overlapping work and coordinate), and
+# its title says so ("lab R1 preset#2 cfg=real repo=own"). The daemon runs under env -i (nothing of the calling guild session leaks in) with
 # GUILD_NO_WIRE=1, and it is built with a cloud address nobody listens on, so it never reaches the
 # Guild cloud. It ships no rubrics (GUILD_NO_DEFAULT_RUBRICS=1) but the lab's routing script,
 # so every builder and reviewer is Haiku at low effort. Claude runs on its own config in
-# $LAB/claude when that is signed in, else on the real one. Every commission gets a $1 cap. No launch starts once the lab has spent $15, and after
-# 90 minutes the open commissions are cancelled. When the run ends (or is interrupted), the daemon
+# # $LAB/claude when that is signed in, else on the real one. Every commission gets a $1 cap. No
+# launch starts once the lab has spent $15 (over every run in it), and after 90 minutes the open
+# commissions are cancelled. When the run ends (or is interrupted), the daemon
 # is stopped, every process whose environment names the lab's guild home is killed, and the
 # database is copied to $LAB/lab-snap.db for:
 #
 #   go run ./cmd/commission-study -db $LAB/lab-snap.db -study sandbox -out docs/commission-study
 #
-# down deletes only a folder smoke or run made (it holds .commission-lab). For tests,
+# run and down touch only a folder smoke or run made (it holds .commission-lab). For tests,
 # COMMISSION_LAB_GUILD names a guild binary to use instead of building one, and
 # COMMISSION_LAB_POLL the seconds between polls. scripts/commission-lab/test-commission-lab.sh
 # checks the guards and the budget stop.
@@ -55,12 +58,23 @@ kill_lab() {
   [ -z "$pids" ] || kill -9 $pids 2>/dev/null || true
 }
 
-down() {
-  local dir=${1:-}
+# lab_dir LAB prints LAB without trailing slashes; it must be absolute and not /.
+lab_dir() {
+  local dir=$1
   while [ "${dir%/}" != "$dir" ]; do dir=${dir%/}; done
-  case $dir in /?*) ;; *) die "LAB must be an absolute path other than /, not '${1:-}'";; esac
+  case $dir in /?*) echo "$dir";; *) die "LAB must be an absolute path other than /, not '$1'";; esac
+}
+
+# require_lab DIR: DIR is a folder smoke or run made.
+require_lab() {
+  [ -f "$1/$marker" ] || die "$1 is not a lab folder (no $marker in it); nothing stopped, started or deleted"
+}
+
+down() {
+  local dir
+  dir=$(lab_dir "$1")
   [ -e "$dir" ] || exit 0
-  [ -f "$dir/$marker" ] || die "$dir is not a lab folder (no $marker in it); nothing stopped or deleted"
+  require_lab "$dir"
   kill_lab "$dir"
   rm -rf "$dir"
 }
@@ -109,12 +123,17 @@ configure() {
     g config set "$key" haiku >/dev/null
   done
   g config set work_cost_cap_usd 1 >/dev/null
+}
+
+# add_repo NAME: a fresh git copy of the fixture at $LAB/code/NAME, added to the lab's guild.
+add_repo() {
+  local repo="$LAB/code/$1"
   mkdir -p "$LAB/code"
-  cp -R "$here/fixture" "$LAB/code/lab"
-  git -C "$LAB/code/lab" init -q -b main
-  git -C "$LAB/code/lab" add .
-  git -C "$LAB/code/lab" -c user.name=lab -c user.email=lab@example.invalid commit -qm "Initial commit"
-  g repo add "$LAB/code/lab" lab >/dev/null
+  cp -R "$here/fixture" "$repo"
+  git -C "$repo" init -q -b main
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=lab -c user.email=lab@example.invalid commit -qm "Initial commit"
+  g repo add "$repo" "$1" >/dev/null
 }
 
 # launches prints one line per commission to start: "REQUEST ARM REPLICATE FLAGS...".
@@ -126,8 +145,8 @@ launches() {
   done < "$here/arms.txt"
 }
 
-# The lab's work items, as "ID PHASE PAUSED NEEDS_YOU COST_MICROS" lines, and their summed cost.
-# A finished commission is done, merged, not merged or cancelled.
+# open_filter keeps the unfinished work items: a finished one is done, merged, not merged or
+# cancelled.
 open_filter='select(.phase as $p | ["done","merged","not_merged","cancelled"] | index($p) | not)'
 
 # tend answers what waits on the owner: every question with --you-decide, every approval with
@@ -149,7 +168,7 @@ tend() {
 }
 
 drive() {
-  local plan=("$@") next=0 started=$SECONDS spent open title req arm rep flags
+  local plan=("$@") next=0 started=$SECONDS spent open title repo req arm rep flags
   while :; do
     g work ls --all --json > "$LAB/list.json"
     spent=$(jq '[.work[].cost_micros] | add // 0' "$LAB/list.json")
@@ -166,9 +185,11 @@ drive() {
     fi
     while [ "$open" -lt "$max_open" ] && [ "$next" -lt "${#plan[@]}" ]; do
       read -r req arm rep flags <<<"${plan[$next]}"
-      title="lab $req $arm#$rep cfg=$mode"
+      title="lab $req $arm#$rep cfg=$mode repo=own"
+      repo=$(printf '%s-%s-%s' "$req" "$arm" "$rep" | tr '[:upper:]' '[:lower:]')
+      add_repo "$repo"
       # shellcheck disable=SC2086 # flags are words from arms.txt
-      g work new "$(cat "$here/requests/$req.txt")" -r lab --title "$title" --autonomy 1 -m haiku --cap 1 $flags >/dev/null
+      g work new "$(cat "$here/requests/$req.txt")" -r "$repo" --title "$title" --autonomy 1 -m haiku --cap 1 $flags >/dev/null
       echo "launched: $title"
       next=$((next + 1)); open=$((open + 1))
     done
@@ -178,11 +199,9 @@ drive() {
   echo "spent: $spent micros over $next commissions"
 }
 
-lab() {
-  local copies=$1
-  command -v jq >/dev/null || die "jq is needed"
-  local parent=${COMMISSION_LAB_PARENT:-/tmp}
-  LAB=$(mktemp -d "$parent/cl.XXXXXX")
+# new_lab makes LAB and puts the guild binary in it.
+new_lab() {
+  LAB=$(mktemp -d "${COMMISSION_LAB_PARENT:-/tmp}/cl.XXXXXX")
   : > "$LAB/$marker"
   trap 'rm -rf "$LAB"' EXIT
   mkdir -p "$LAB/bin" "$LAB/h"
@@ -190,6 +209,18 @@ lab() {
     cp "$COMMISSION_LAB_GUILD" "$LAB/bin/guild"
   else
     go build -ldflags "-X github.com/nickreck/guild/internal/config.cloudURL=http://127.0.0.1:9" -o "$LAB/bin/guild" ./cmd/guild
+  fi
+}
+
+# lab COPIES [LAB] runs every arm COPIES times, in a new lab or again in LAB.
+lab() {
+  local copies=$1
+  command -v jq >/dev/null || die "jq is needed"
+  if [ -n "${2:-}" ]; then
+    LAB=$(lab_dir "$2")
+    require_lab "$LAB"
+  else
+    new_lab
   fi
   local claude
   claude=$(command -v claude) || die "claude is not installed"
@@ -212,8 +243,8 @@ lab() {
 }
 
 case ${1:-} in
-smoke) lab 1;;
-run) lab "$replicates";;
+smoke) lab 1 "${2:-}";;
+run) lab "$replicates" "${2:-}";;
 down) down "${2:-}";;
-*) echo "usage: scripts/commission-lab.sh smoke|run|down LAB" >&2; exit 2;;
+*) echo "usage: scripts/commission-lab.sh smoke|run [LAB] | down LAB" >&2; exit 2;;
 esac

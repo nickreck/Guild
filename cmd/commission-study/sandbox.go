@@ -11,8 +11,9 @@ import (
 )
 
 // labTitle is the title scripts/commission-lab.sh gives a commission: the request, the arm, the
-// replicate and the claude config it ran on ("lab R1 preset#2 cfg=real").
-var labTitle = regexp.MustCompile(`^lab (R\d+) ([a-z0-9]+)#\d+ cfg=([a-z]+)$`)
+// replicate, the claude config it ran on and, since each commission got a repo of its own, that
+// ("lab R1 preset#2 cfg=real repo=own"). Without it the lab's commissions shared one repo.
+var labTitle = regexp.MustCompile(`^lab (R\d+) ([a-z0-9]+)#\d+ cfg=([a-z]+)( repo=own)?$`)
 
 // presetArm is the arm every other arm of a request is compared with.
 const presetArm = "preset"
@@ -24,7 +25,10 @@ const missFloorZ = 0.674
 // labRun is one finished lab commission with what its title says about it.
 type labRun struct {
 	request, arm, mode string
-	c                  Commission
+	// shared is a run on the repo every run of its lab shared: they saw each other as overlapping
+	// work and coordinated, so they are not independent replicates.
+	shared bool
+	c      Commission
 }
 
 // labRuns are the commissions whose title the lab gave, in dataset order.
@@ -32,7 +36,7 @@ func labRuns(cs []Commission) []labRun {
 	var out []labRun
 	for _, c := range cs {
 		if m := labTitle.FindStringSubmatch(c.Title); m != nil {
-			out = append(out, labRun{request: m[1], arm: m[2], mode: m[3], c: c})
+			out = append(out, labRun{request: m[1], arm: m[2], mode: m[3], shared: m[4] == "", c: c})
 		}
 	}
 	return out
@@ -59,19 +63,67 @@ func runSandbox(ds Dataset, _ Options) ([]Section, error) {
 	if len(runs) == 0 {
 		return nil, nil
 	}
-	groups := groupRuns(runs)
+	var own, shared []labRun
+	for _, r := range runs {
+		if r.shared {
+			shared = append(shared, r)
+		} else {
+			own = append(own, r)
+		}
+	}
+	groups := groupRuns(own)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d finished lab commissions in %d groups (request and arm); %d work items of the lab snapshot were left out (not finished, cancelled or without cost). Claude config: %s.\n\n",
-		len(runs), len(groups), len(ds.Left), strings.Join(modes(runs), ", "))
+	fmt.Fprintf(&b, "%d finished lab commissions: %d on a repo of their own, in %d groups (request and arm), and %d sharing one repo. %d work items of the lab snapshot were left out (not finished, cancelled or without cost). Claude config: %s.\n\n",
+		len(runs), len(own), len(groups), len(shared), len(ds.Left), strings.Join(modes(runs), ", "))
 	fmt.Fprintf(&b, "Each total equals planning + master + builders + reviewers of the merged pieces for %d of %d commissions.\n\n",
 		countAdding(runs), len(runs))
-	b.WriteString("## Per group\n\nMedian (range) of each measure; σ is the standard deviation of the log across replicates (≈ the coefficient of variation).\n\n")
+	if len(groups) > 0 {
+		b.WriteString(noiseReport(groups))
+	}
+	if len(shared) > 0 {
+		b.WriteString(overlapReport(groupRuns(shared), groups))
+	}
+	return []Section{{Topic: "sandbox", Title: "Sandbox: run-to-run noise", Body: b.String()}}, nil
+}
+
+// noiseReport is the per-group table, the pooled noise floor and the pilots of independent runs.
+func noiseReport(groups []labGroup) string {
+	var b strings.Builder
+	b.WriteString("## Per group\n\nCommissions on a repo of their own. Median (range) of each measure; σ is the standard deviation of the log across replicates (≈ the coefficient of variation).\n\n")
 	b.WriteString(groupTable(groups))
 	b.WriteString("\n## Noise floor\n\n")
 	b.WriteString(floorTable(groups))
 	fmt.Fprintf(&b, "\nσ is pooled within groups: √(Σ (log x − group mean)² ÷ Σ (n − 1)) over groups with 2 or more runs. Even a predictor that knew each group's true median would miss a run by exp(%.3f·σ) at the median (the median of |Z| for a normal Z is %.3f).\n", missFloorZ, missFloorZ)
 	b.WriteString(pilots(groups))
-	return []Section{{Topic: "sandbox", Title: "Sandbox: run-to-run noise", Body: b.String()}}, nil
+	return b.String()
+}
+
+// overlapReport compares the runs that shared one repo with the independent runs of the same
+// group: what running alongside overlapping work did to cost and time.
+func overlapReport(shared, own []labGroup) string {
+	ownOf := map[string]labGroup{}
+	for _, g := range own {
+		ownOf[g.label()] = g
+	}
+	header := []string{"group", "n shared", "n own"}
+	for _, m := range labMetrics {
+		if m.sigma {
+			header = append(header, m.name+" shared", m.name+" own", "ratio of medians")
+		}
+	}
+	rows := make([][]string, len(shared))
+	for i, g := range shared {
+		o := ownOf[g.label()]
+		rows[i] = []string{g.label(), strconv.Itoa(len(g.runs)), strconv.Itoa(len(o.runs))}
+		for _, m := range labMetrics {
+			if m.sigma {
+				s, w := median(g.values(m.of)), median(o.values(m.of))
+				rows[i] = append(rows[i], num(s), num(w), times(s/w))
+			}
+		}
+	}
+	return "\n## Overlap run (confounded)\n\nThese commissions ran 4 at a time on one shared repo, so Guild flagged them to each other as overlapping work and their masters coordinated: they are not independent replicates, and their spread is not run-to-run noise. Medians against the runs on a repo of their own (scripts/commission-lab/runs.md has the overlap notices and the runs that needed a nudge).\n\n" +
+		table(header, rows)
 }
 
 // labGroup is the runs of one request and arm.
@@ -167,7 +219,7 @@ func floorTable(groups []labGroup) string {
 			continue
 		}
 		sigma, df := pooledLogSD(groups, m.of)
-		rows = append(rows, []string{m.name, num(sigma), strconv.Itoa(df), "×" + num(missFloor(sigma))})
+		rows = append(rows, []string{m.name, num(sigma), strconv.Itoa(df), times(missFloor(sigma))})
 	}
 	return table([]string{"measure", "pooled σ of log", "degrees of freedom", "best possible median miss"}, rows)
 }
@@ -195,7 +247,7 @@ func pilots(groups []labGroup) string {
 				continue
 			}
 			arm, ref := g.values(m.of), base.values(m.of)
-			rows = append(rows, []string{m.name, points(arm), points(ref), "×" + num(median(arm)/median(ref))})
+			rows = append(rows, []string{m.name, points(arm), points(ref), times(median(arm) / median(ref))})
 		}
 		b.WriteString(table([]string{"measure", g.label(), base.label(), "ratio of medians"}, rows))
 	}
@@ -264,3 +316,11 @@ func sumSquaredLogDev(xs []float64) (float64, int) {
 // missFloor is the median miss ratio of a predictor that knows the true log mean, when runs
 // scatter around it with log standard deviation sigma.
 func missFloor(sigma float64) float64 { return math.Exp(missFloorZ * sigma) }
+
+// times is a ratio written ×r, or n/a when there is none.
+func times(r float64) string {
+	if math.IsNaN(r) || math.IsInf(r, 0) {
+		return "n/a"
+	}
+	return "×" + num(r)
+}

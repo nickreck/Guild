@@ -17,20 +17,28 @@ func labCommission(title string, totalMicros, wallSec float64) Commission {
 	return c
 }
 
-// plantedLab is two preset groups whose log cost scatters by exactly ±0.3 and log wall time by
+// plantedLab is, on repos of their own, two preset groups whose log cost scatters by exactly ±0.3 and log wall time by
 // ±0.5 around each group's centre (so the pooled σ is 0.3 and 0.5), and a discovery5 arm of R1
 // that costs twice as much.
 func plantedLab() []Commission {
 	var cs []Commission
 	add := func(req, arm string, cost, wall float64) {
-		for i, k := range []float64{-1, 0, 1} {
-			title := "lab " + req + " " + arm + "#" + string(rune('1'+i)) + " cfg=real"
-			cs = append(cs, labCommission(title, cost*math.Exp(0.3*k), wall*math.Exp(0.5*k)))
-		}
+		cs = append(cs, labGroupOf("lab "+req+" "+arm, " cfg=real repo=own", cost, wall)...)
 	}
 	add("R1", "preset", 1e6, 6000)
 	add("R2", "preset", 4e6, 12000)
 	add("R1", "discovery5", 2e6, 6000)
+	return cs
+}
+
+// labGroupOf is three replicates titled prefix#k suffix, scattered by ±0.3 in log cost and ±0.5
+// in log wall time around cost and wall.
+func labGroupOf(prefix, suffix string, cost, wall float64) []Commission {
+	var cs []Commission
+	for i, k := range []float64{-1, 0, 1} {
+		title := prefix + "#" + string(rune('1'+i)) + suffix
+		cs = append(cs, labCommission(title, cost*math.Exp(0.3*k), wall*math.Exp(0.5*k)))
+	}
 	return cs
 }
 
@@ -84,7 +92,7 @@ func TestRunSandboxIgnoresOtherTitlesAndPrintsNoTitle(t *testing.T) {
 	want := sandboxBody(t, plantedLab())
 	others := append(plantedLab(),
 		labCommission("lab R1 preset#4", 9e6, 99999),
-		labCommission("lab R1 preset#4 cfg=real and more", 9e6, 99999),
+		labCommission("lab R1 preset#4 cfg=real repo=own and more", 9e6, 99999),
 		labCommission("Add retries to the webhook sender", 9e6, 99999))
 	if got := sandboxBody(t, others); got != want {
 		t.Errorf("other titles changed the section:\n%s\nwant:\n%s", got, want)
@@ -94,6 +102,28 @@ func TestRunSandboxIgnoresOtherTitlesAndPrintsNoTitle(t *testing.T) {
 	}
 	if !strings.Contains(want, "Claude config: real.") {
 		t.Errorf("the section does not say which claude config ran:\n%s", want)
+	}
+}
+
+func TestRunSandboxComparesRunsOnASharedRepoApart(t *testing.T) {
+	cs := append(plantedLab(), labGroupOf("lab R1 preset", " cfg=real", 3e6, 3000)...)
+	body := sandboxBody(t, cs)
+	floor, overlap := strings.Index(body, "## Noise floor"), strings.Index(body, "## Overlap run (confounded)")
+	if floor < 0 || overlap < floor {
+		t.Fatalf("want the noise floor, then the overlap run:\n%s", body)
+	}
+	for _, want := range []string{
+		"12 finished lab commissions: 9 on a repo of their own, in 3 groups (request and arm), and 3 sharing one repo.",
+		"| total cost ($) | 0.300 | 6 | ×1.22 |",
+		"| R1 preset | 3 | 3 | 3.00 | 1.00 | ×3.00 | 50.0 | 100 | ×0.500 |",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the section lacks %q:\n%s", want, body)
+		}
+	}
+	onlyShared := sandboxBody(t, labGroupOf("lab R1 preset", " cfg=real", 3e6, 3000))
+	if strings.Contains(onlyShared, "## Noise floor") || !strings.Contains(onlyShared, "| R1 preset | 3 | 0 | 3.00 | n/a | n/a |") {
+		t.Errorf("runs on a shared repo alone must give no noise floor:\n%s", onlyShared)
 	}
 }
 

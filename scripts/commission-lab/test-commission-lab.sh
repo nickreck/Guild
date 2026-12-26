@@ -4,9 +4,11 @@
 #   scripts/commission-lab/test-commission-lab.sh
 #
 # A stand-in claude is signed in only on its real config, as the owner's is. A stand-in guild
-# keeps its work items in a file, and every commission it starts is done at once having cost $6. "run" must then stop launching at
-# the $15 budget, stop its daemon and leave no process behind; "down" must refuse every folder
-# "run" did not make and delete only the one it did. The first failed check stops the run.
+# keeps its work items in a file, and every commission it starts is done at once having cost $6.
+# "run" must then stop launching at the $15 budget, give each commission its own repo, stop its
+# daemon, leave no process behind, and count what an earlier run in the same lab spent. "run" and
+# "down" must refuse every folder "run" did not make, and "down" must delete only the one it did.
+# The first failed check stops the run.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 script="$here/../commission-lab.sh"
@@ -42,10 +44,10 @@ esac
 STUB
 chmod +x "$tmp/bin/claude" "$tmp/guild"
 
-# run_lab runs the lab on the stand-ins and prints its output.
+# run_lab [LAB] runs the lab on the stand-ins and prints its output.
 run_lab() {
   HOME="$tmp/home" PATH="$tmp/bin:$PATH" COMMISSION_LAB_PARENT="$tmp/labs" COMMISSION_LAB_GUILD="$tmp/guild" \
-    COMMISSION_LAB_POLL=0.2 "$script" run
+    COMMISSION_LAB_POLL=0.2 "$script" run "$@"
 }
 
 out=$(run_lab) || fail "run exited $? ($out)"
@@ -57,12 +59,24 @@ pass "run makes a marked lab and says which claude config ran"
 grep -q '^budget stop: \$24 spent; launching no more (4 of 12 launched)$' <<<"$out" ||
   fail "no budget stop ($out)"
 [ "$(wc -l < "$lab/h/launched")" -eq 4 ] || fail "launched $(wc -l < "$lab/h/launched") commissions, want 4"
-grep -qx 'launched: lab R1 preset#1 cfg=real' <<<"$out" || fail "unexpected title ($out)"
-pass "run launches at most 4 at once and none once \$15 is spent"
+grep -qx 'launched: lab R1 preset#1 cfg=real repo=own' <<<"$out" || fail "unexpected title ($out)"
+[ "$(git -C "$lab/code/r2-preset-1" log --format=%s)" = "Initial commit" ] || fail "R2 preset#1 got no repo of its own"
+pass "run launches at most 4 at once, each on its own repo, and none once \$15 is spent"
 
 ps -axE -o command= | grep -F "GUILD_HOME=$lab/h" | grep -v grep && fail "processes left under $lab"
 grep -qx '  none' <<<"$out" || fail "run did not show that no process is left ($out)"
 pass "run stops its daemon and leaves no process behind"
+
+again=$(run_lab "$lab") || fail "run again exited $? ($again)"
+grep -q '^budget stop: \$24 spent; launching no more (0 of 12 launched)$' <<<"$again" ||
+  fail "a second run did not count the first run's spend ($again)"
+pass "a second run in the same lab counts what the first spent"
+
+rc=0
+run_lab "$tmp/home" >"$tmp/out" 2>&1 || rc=$?
+[ "$rc" -eq 2 ] || fail "run in a folder it did not make exited $rc, want 2 ($(cat "$tmp/out"))"
+[ ! -e "$tmp/home/h" ] || fail "run in a folder it did not make wrote to it"
+pass "run refuses a folder it did not make"
 
 # down_refuses NAME LAB: down exits 2.
 down_refuses() {
