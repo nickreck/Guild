@@ -414,6 +414,9 @@ func printWork(d daemon.WorkDetail) {
 	}
 	fmt.Printf("%s  %s\n  id %s  phase %s  autonomy %d %s  shape %s\n", w.Title, store.JoinProjects(w.RepoNames()), w.ID, state, w.Autonomy, policyName(d.Policy), orDash(w.Shape))
 	fmt.Printf("  dials: %s\n", dialSummary(d.Policy.Dials))
+	if d.Policy.Experiment != "" {
+		fmt.Printf("  dial experiment arm: %s\n", d.Policy.Experiment)
+	}
 	cost := d.Cost.Cost
 	if d.Cost.LowerBound {
 		cost += "+"
@@ -476,11 +479,11 @@ func positive(n int) string {
 
 var workAutonomyUsage = "work autonomy WORK [1-9] [--dial NAME=1-5]... (dials: " + strings.Join(work.TunableDialIDs(), ", ") + ")"
 
-// errQualityBarFixed refuses a --dial for code review or testing.
-var errQualityBarFixed = errors.New("code review and testing are always at the strictest and can't be changed")
+// errQualityBarFixed refuses a --dial for code review, testing or plan detail.
+var errQualityBarFixed = errors.New("code review, testing and plan detail are always at the strictest and can't be changed")
 
 // dialArg reads one --dial NAME=N into dials, creating them on first use. An unknown name, code
-// review or test level, or a value outside 1 to 5 is an error.
+// review, test level or plan detail, or a value outside 1 to 5 is an error.
 func dialArg(v string, dials **work.Dials) error {
 	name, val, ok := strings.Cut(v, "=")
 	n, err := strconv.Atoi(strings.TrimSpace(val))
@@ -488,7 +491,7 @@ func dialArg(v string, dials **work.Dials) error {
 		return fmt.Errorf("--dial takes NAME=N, for example discovery=4 (the dials are %s)", strings.Join(work.TunableDialIDs(), ", "))
 	}
 	name = strings.TrimSpace(name)
-	if work.IsQualityDial(name) {
+	if work.IsPinnedDial(name) {
 		return errQualityBarFixed
 	}
 	if *dials == nil {

@@ -30,7 +30,7 @@ public struct WorkDial: Equatable, Sendable, Identifiable {
 }
 
 /// The eight dial values of a job, each 1 to 5, as the daemon stores them. A job that follows its preset has no dials of its
-/// own in the app. Code review and test level are among them, but the daemon keeps them at the strictest whatever is sent.
+/// own in the app. Code review, test level and plan detail are among them, but the daemon keeps them at the strictest whatever is sent.
 public struct WorkDials: Equatable, Sendable {
     public static let ids = ["discovery", "requirements", "planner_freedom", "plan_detail",
                              "supervision", "consult_rights", "code_review", "test_level"]

@@ -374,8 +374,10 @@ final class ContractDriftTests: XCTestCase {
         XCTAssertEqual(WorkDials.ids, ids)
         let quality = try XCTUnwrap(try matches(#"func IsQualityDial\(id string\) bool \{ return ([^}]*)\}"#, in: text).first?.first,
                                     "IsQualityDial moved")
-        let fixed = try Set(try matches(#"id == (Dial\w+)"#, in: quality).map { try XCTUnwrap(names[$0[0]], $0[0]) })
-        XCTAssertEqual(fixed, ["code_review", "test_level"])
+        let pinned = try XCTUnwrap(try matches(#"func IsPinnedDial\(id string\) bool \{ return IsQualityDial\(id\) \|\| ([^}]*)\}"#, in: text).first?.first,
+                                   "IsPinnedDial moved")
+        let fixed = try Set(try matches(#"id == (Dial\w+)"#, in: quality + " " + pinned).map { try XCTUnwrap(names[$0[0]], $0[0]) })
+        XCTAssertEqual(fixed, ["code_review", "test_level", "plan_detail"])
         XCTAssertEqual(WorkDials.tunableIDs, ids.filter { !fixed.contains($0) })
     }
 

@@ -45,20 +45,19 @@ The row to look at first is **handoff**. From position 4 up you approve the plan
 
 ## Fine-tuning the dials
 
-Each position is a preset of six **dials** you can change, each from 1 (loosest) to 5 (strictest). Open **Fine-tune** under the slider to change any of them; the policy then shows as "Custom (from Balanced)", for example.
+Each position is a preset of five **dials** you can change, each from 1 (loosest) to 5 (strictest). Open **Fine-tune** under the slider to change any of them; the policy then shows as "Custom (from Balanced)", for example.
 
 | Dial | What it sets |
 | --- | --- |
 | Discovery | How much the master investigates before it plans |
 | Requirements gathering | How much it asks you about what you want. At 5 you sign off the acceptance criteria |
 | Master freedom | What it decides alone: approach, handoff, plan revisions and scope |
-| Plan detail | How much detail the plan gives the builders |
 | Supervision | How closely it follows the builders's work |
 | Answering builders's questions | What it may answer alone when a builder or reviewer asks it something |
 
 Every preset leaves answering questions at 3, the shipped standard.
 
-Code review and testing are not settings: every commission gets the strictest of both. The review reports minor findings too and requires clear, simple code, and the builders' tests must cover errors and edge cases, with a test for every bug fix.
+Plan detail, code review and testing are not settings: every commission gets the most specific plan the builders can be given and the strictest of both reviews and tests. The review reports minor findings too and requires clear, simple code, and the builders' tests must cover errors and edge cases, with a test for every bug fix.
 
 ## The slider is live
 
@@ -91,7 +90,7 @@ guild work autonomy WORK --dial discovery=4   # fine-tune one dial
 guild config set work_autonomy 4              # the position new commissions start at
 ```
 
-The dial names are `discovery`, `requirements`, `planner_freedom`, `plan_detail`, `supervision` and `consult_rights`. The default position is the `work_autonomy` setting (`guild config set work_autonomy 5`); the New commission sheet starts from it.
+The dial names are `discovery`, `requirements`, `planner_freedom`, `supervision` and `consult_rights`. The default position is the `work_autonomy` setting (`guild config set work_autonomy 5`); the New commission sheet starts from it.
 
 ## Choosing, in short
 

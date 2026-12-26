@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,8 +40,8 @@ type WorkCreateRequest struct {
 	// Autonomy is 1 to 9; 0 uses the work_autonomy setting.
 	Autonomy int `json:"autonomy,omitempty"`
 	// Dials fine-tune the autonomy preset: each 1 to 5, and a dial that is 0 or left out takes the
-	// preset's value. Left out entirely, the preset applies as it is. Code review and test level are
-	// always at the strictest: values given for them are ignored.
+	// preset's value. Left out entirely, the preset applies as it is. Code review, test level and plan
+	// detail are always at the strictest: values given for them are ignored.
 	Dials *work.Dials `json:"dials,omitempty"`
 	// PlannerModel and PlannerEffort choose the planner of this request (a Claude chat model);
 	// empty uses work_planner_model / work_planner_effort. ManagerModel and ManagerEffort are the
@@ -192,14 +194,14 @@ type WorkPolicyReply struct {
 	Dispositions []string          `json:"dispositions"`
 	Presets      []work.PresetInfo `json:"presets"`
 	// Dials are the job settings the owner can fine-tune, in display order, with the label and
-	// description of every level. Code review and test level are left out: they are always at the
-	// strictest.
+	// description of every level. Code review, test level and plan detail are left out: they are
+	// always at the strictest.
 	Dials []work.DialInfo `json:"dials"`
 }
 
 // WorkAutonomyRequest is POST /v1/work/{id}/autonomy. Level alone resets the job to that preset;
 // with dials the preset is fine-tuned (each 1 to 5, 0 takes the preset's value), and level 0 then
-// keeps the job's level. Code review and test level stay at the strictest whatever is sent.
+// keeps the job's level. Code review, test level and plan detail stay at the strictest whatever is sent.
 type WorkAutonomyRequest struct {
 	Level int         `json:"level"`
 	Dials *work.Dials `json:"dials,omitempty"`
@@ -748,7 +750,9 @@ func (s *Server) newWork(req WorkCreateRequest, key string) (store.Work, error) 
 		return store.Work{}, badWork("extra_repos: %s", err)
 	}
 	base := firstNonEmptyStr(req.Base, req.Branch)
-	pol := work.PolicyFor(level, req.Dials)
+	dials, arm := s.assignDialArm(cfg, level, req.Dials)
+	pol := work.PolicyFor(level, dials)
+	pol.Experiment = arm
 	workID, mgrID := id.New(), id.New()
 	files, err := saveAttachments(workID, attachmentsOf(req.Attachments))
 	if err != nil {
@@ -800,6 +804,33 @@ func (s *Server) newWork(req WorkCreateRequest, key string) (store.Work, error) 
 	}
 	s.suggestLinksSoon(LinkItem{Kind: naming.LinkCommission, ID: workID, Title: title, Repo: wk.Repo}, s.workRepoKey(wk), title+"\n\n"+objective)
 	return out, err
+}
+
+// assignDialArm is the dials a new commission runs on once the dial experiment has had its say, and
+// the arm it put the commission in (work.AssignDialArm). A store that cannot be read counts as no
+// commissions yet, which only makes the first assignments less balanced.
+func (s *Server) assignDialArm(cfg config.Config, level int, d *work.Dials) (*work.Dials, string) {
+	share := cfg.DialExperimentShare()
+	var counts work.ArmCounts
+	if share > 0 {
+		works, err := s.store.ListWork(true)
+		if err != nil {
+			slog.Warn("dial experiment: counting the arms so far failed, assigning without balance", "error", err)
+		}
+		counts = work.CountArms(works, level)
+	}
+	roll := func() float64 { return float64(randUint(1<<53)) / (1 << 53) }
+	coin := func() bool { return randUint(2) == 1 }
+	return work.AssignDialArm(d, share, counts, roll, coin)
+}
+
+// randUint is a uniform number in [0, n) from the system's random source.
+func randUint(n uint64) uint64 {
+	var b [8]byte
+	if _, err := crand.Read(b[:]); err != nil {
+		return 0
+	}
+	return binary.BigEndian.Uint64(b[:]) % n
 }
 
 // checkExtraRepos refuses the extra projects of a commission request that its planner could not

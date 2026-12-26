@@ -800,8 +800,8 @@ final class CloudWireTests: XCTestCase {
         XCTAssertNil(create.comparedSessions, "a work.create names its work item, not two errands")
     }
 
-    func testThePhoneTunesEveryDialButCodeReviewAndTestLevel() {
-        XCTAssertEqual(WorkDials.tunableIDs, ["discovery", "requirements", "planner_freedom", "plan_detail", "supervision", "consult_rights"])
+    func testThePhoneTunesEveryDialButCodeReviewTestLevelAndPlanDetail() {
+        XCTAssertEqual(WorkDials.tunableIDs, ["discovery", "requirements", "planner_freedom", "supervision", "consult_rights"])
     }
 
     func testAReplyIsStrictAboutItsKindAndStatus() {
