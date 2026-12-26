@@ -1,0 +1,1 @@
+TotalPages gives the wrong total: it skips a book. Fix it and add a regression test that would have caught it.
