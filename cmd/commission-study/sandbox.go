@@ -72,8 +72,8 @@ func runSandbox(ds Dataset, _ Options) ([]Section, error) {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d finished lab commissions: %d on a repo of their own and %d sharing one repo. %d work items of the lab snapshot were left out (not finished, cancelled or without cost). Claude config: %s.\n\n",
-		len(runs), len(own), len(shared), len(ds.Left), strings.Join(modes(runs), ", "))
+	fmt.Fprintf(&b, "%d finished lab commissions: %d on a repo of their own and %d sharing one repo. %s left out of the lab snapshot (not finished, cancelled or without cost). Claude config: %s.\n\n",
+		len(runs), len(own), len(shared), workItems(len(ds.Left)), strings.Join(modes(runs), ", "))
 	fmt.Fprintf(&b, "Each total equals planning + master + builders + reviewers of the merged pieces for %d of %d commissions.\n\n",
 		countAdding(runs), len(runs))
 	switch {
@@ -93,7 +93,9 @@ func runSandbox(ds Dataset, _ Options) ([]Section, error) {
 // the confounded runs on a shared repo.
 const (
 	ownIntro    = "Commissions on a repo of their own: independent replicates."
-	sharedIntro = "**Confounded.** These commissions ran 4 at a time on one shared repo, so Guild flagged them to each other as overlapping work and their masters coordinated (scripts/commission-lab/runs.md has the overlap notices and the runs that needed a nudge). Their spread is not clean run-to-run noise: overlap and coordination add spread of their own, so read σ and the floor below as a rough upper bound."
+	sharedIntro = "**Confounded.** " + sharedRepo + " Overlap and coordination add spread of their own, so read σ and the floor below as a rough upper bound."
+	// sharedRepo is why runs on a shared repo are not independent replicates.
+	sharedRepo = "These commissions ran 4 at a time on one shared repo, so Guild flagged them to each other as overlapping work and their masters coordinated: they are not independent replicates, and their spread is not clean run-to-run noise (scripts/commission-lab/runs.md has the overlap notices and the runs that needed a nudge)."
 )
 
 // cleanRerun is how to measure the clean floor when no commission ran on a repo of its own.
@@ -144,7 +146,7 @@ func overlapReport(shared, own []labGroup) string {
 			}
 		}
 	}
-	return "\n## Overlap run (confounded)\n\nThese commissions ran 4 at a time on one shared repo, so Guild flagged them to each other as overlapping work and their masters coordinated: they are not independent replicates, and their spread is not run-to-run noise. Medians against the runs on a repo of their own (scripts/commission-lab/runs.md has the overlap notices and the runs that needed a nudge).\n\n" +
+	return "\n## Overlap run (confounded)\n\n" + sharedRepo + " Medians against the runs on a repo of their own.\n\n" +
 		table(header, rows)
 }
 
@@ -345,4 +347,12 @@ func times(r float64) string {
 		return "n/a"
 	}
 	return "×" + num(r)
+}
+
+// workItems is "1 work item was" or "n work items were".
+func workItems(n int) string {
+	if n == 1 {
+		return "1 work item was"
+	}
+	return strconv.Itoa(n) + " work items were"
 }

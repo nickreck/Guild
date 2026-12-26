@@ -1,12 +1,12 @@
 # Sandbox: run-to-run noise
 
-11 finished lab commissions: 0 on a repo of their own and 11 sharing one repo. 1 work items of the lab snapshot were left out (not finished, cancelled or without cost). Claude config: real.
+11 finished lab commissions: 0 on a repo of their own and 11 sharing one repo. 1 work item was left out of the lab snapshot (not finished, cancelled or without cost). Claude config: real.
 
 Each total equals planning + master + builders + reviewers of the merged pieces for 11 of 11 commissions.
 
 ## Per group
 
-**Confounded.** These commissions ran 4 at a time on one shared repo, so Guild flagged them to each other as overlapping work and their masters coordinated (scripts/commission-lab/runs.md has the overlap notices and the runs that needed a nudge). Their spread is not clean run-to-run noise: overlap and coordination add spread of their own, so read σ and the floor below as a rough upper bound. Median (range) of each measure; σ is the standard deviation of the log across replicates (≈ the coefficient of variation).
+**Confounded.** These commissions ran 4 at a time on one shared repo, so Guild flagged them to each other as overlapping work and their masters coordinated: they are not independent replicates, and their spread is not clean run-to-run noise (scripts/commission-lab/runs.md has the overlap notices and the runs that needed a nudge). Overlap and coordination add spread of their own, so read σ and the floor below as a rough upper bound. Median (range) of each measure; σ is the standard deviation of the log across replicates (≈ the coefficient of variation).
 
 | group | n | total cost ($) | planning cost ($) | wall time (min) | merged pieces | σ log total cost ($) | σ log wall time (min) |
 | --- | --- | --- | --- | --- | --- | --- | --- |

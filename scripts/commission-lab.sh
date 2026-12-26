@@ -14,17 +14,17 @@
 # GUILD_NO_WIRE=1, and it is built with a cloud address nobody listens on, so it never reaches the
 # Guild cloud. It ships no rubrics (GUILD_NO_DEFAULT_RUBRICS=1) but the lab's routing script,
 # so every builder and reviewer is Haiku at low effort. Claude runs on its own config in
-# # $LAB/claude when that is signed in, else on the real one. Every commission gets a $1 cap. No
-# launch starts once the lab has spent $15 (over every run in it), and after 90 minutes the open
-# commissions are cancelled. When the run ends (or is interrupted), the daemon
-# is stopped, every process whose environment names the lab's guild home is killed, and the
+# $LAB/claude when that is signed in, else on the real one. Every commission gets a $1 cap. A lab
+# holds at most 12 work items (smoke and every run count), no launch starts once the lab has spent
+# $15 (over every run in it), and after 90 minutes the open commissions are cancelled. When the
+# run ends (or is interrupted), the daemon is stopped, every process whose environment names the lab's guild home is killed, and the
 # database is copied to $LAB/lab-snap.db for:
 #
 #   go run ./cmd/commission-study -db $LAB/lab-snap.db -study sandbox -out docs/commission-study
 #
 # run and down touch only a folder smoke or run made (it holds .commission-lab). For tests,
 # COMMISSION_LAB_GUILD names a guild binary to use instead of building one, and
-# COMMISSION_LAB_POLL the seconds between polls. scripts/commission-lab/test-commission-lab.sh
+# COMMISSION_LAB_POLL the seconds between polls and COMMISSION_LAB_DEADLINE_SEC the hard stop. scripts/commission-lab/test-commission-lab.sh
 # checks the guards and the budget stop.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -32,8 +32,9 @@ here=scripts/commission-lab
 
 replicates=3
 max_open=4
+max_commissions=12
 budget_micros=15000000
-deadline_sec=$((90 * 60))
+deadline_sec=${COMMISSION_LAB_DEADLINE_SEC:-$((90 * 60))}
 poll=${COMMISSION_LAB_POLL:-15}
 marker=.commission-lab
 
@@ -125,15 +126,19 @@ configure() {
   g config set work_cost_cap_usd 1 >/dev/null
 }
 
-# add_repo NAME: a fresh git copy of the fixture at $LAB/code/NAME, added to the lab's guild.
+# add_repo NAME: a fresh git copy of the fixture at $LAB/code/NAME (NAME-2, NAME-3 and so on when
+# an earlier run took NAME), added to the lab's guild; prints the name it got.
 add_repo() {
-  local repo="$LAB/code/$1"
+  local name=$1 n=1
+  while [ -e "$LAB/code/$name" ]; do n=$((n + 1)); name="$1-$n"; done
+  local repo="$LAB/code/$name"
   mkdir -p "$LAB/code"
   cp -R "$here/fixture" "$repo"
   git -C "$repo" init -q -b main
   git -C "$repo" add .
   git -C "$repo" -c user.name=lab -c user.email=lab@example.invalid commit -qm "Initial commit"
-  g repo add "$repo" "$1" >/dev/null
+  g repo add "$repo" "$name" >/dev/null
+  echo "$name"
 }
 
 # launches prints one line per commission to start: "REQUEST ARM REPLICATE FLAGS...".
@@ -160,8 +165,11 @@ tend() {
     [ "$needs" -gt 0 ] || continue
     while read -r entry kind; do
       case $kind in
-      owner_question) g work answer "$id" "$entry" --you-decide >/dev/null || true;;
-      approval_request) g work approve "$id" >/dev/null || true;;
+      owner_question)
+        g work answer "$id" "$entry" --you-decide >/dev/null ||
+          echo "commission-lab: warning: answering question $entry of $id failed" >&2;;
+      approval_request)
+        g work approve "$id" >/dev/null || echo "commission-lab: warning: approving $id failed" >&2;;
       esac
     done < <(g work show "$id" --json | jq -r '.open_items[]? | "\(.id) \(.kind)"')
   done < <(jq -r ".work[] | $open_filter | \"\(.id) \(.paused // false) \(.needs_you)\"" "$LAB/list.json")
@@ -174,7 +182,7 @@ drive() {
     spent=$(jq '[.work[].cost_micros] | add // 0' "$LAB/list.json")
     open=$(jq "[.work[] | $open_filter] | length" "$LAB/list.json")
     if [ $((SECONDS - started)) -ge "$deadline_sec" ]; then
-      echo "hard stop: 90 minutes; cancelling the open commissions"
+      echo "hard stop: ${deadline_sec}s; cancelling the open commissions"
       jq -r ".work[] | $open_filter | .id" "$LAB/list.json" | while read -r id; do g work cancel "$id" >/dev/null || true; done
       break
     fi
@@ -186,8 +194,7 @@ drive() {
     while [ "$open" -lt "$max_open" ] && [ "$next" -lt "${#plan[@]}" ]; do
       read -r req arm rep flags <<<"${plan[$next]}"
       title="lab $req $arm#$rep cfg=$mode repo=own"
-      repo=$(printf '%s-%s-%s' "$req" "$arm" "$rep" | tr '[:upper:]' '[:lower:]')
-      add_repo "$repo"
+      repo=$(add_repo "$(printf '%s-%s-%s' "$req" "$arm" "$rep" | tr '[:upper:]' '[:lower:]')")
       # shellcheck disable=SC2086 # flags are words from arms.txt
       g work new "$(cat "$here/requests/$req.txt")" -r "$repo" --title "$title" --autonomy 1 -m haiku --cap 1 $flags >/dev/null
       echo "launched: $title"
@@ -236,9 +243,19 @@ lab() {
   cp "$here/haiku routing.py" "$LAB/h/rubrics/routing/"
   start_daemon
   configure
-  local plan=()
+  local plan=() existing room
   while read -r line; do plan+=("$line"); done < <(launches "$copies")
   [ "$copies" -gt 1 ] || plan=("${plan[0]}")
+  existing=$(g work ls --all --json | jq '.work | length')
+  room=$((max_commissions - existing))
+  if [ "$room" -le 0 ]; then
+    echo "limit: the lab already holds $existing work items of $max_commissions; launching none"
+    return
+  fi
+  if [ "$room" -lt "${#plan[@]}" ]; then
+    echo "limit: the lab already holds $existing work items of $max_commissions; launching at most $room"
+    plan=("${plan[@]:0:$room}")
+  fi
   drive "${plan[@]}"
 }
 
