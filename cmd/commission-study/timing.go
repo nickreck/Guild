@@ -13,12 +13,6 @@ import (
 	"github.com/nickreck/guild/internal/factory"
 )
 
-// rangeZ is the standard normal quantile of 85%, so ±rangeZ·σ in log space spans P15 to P85.
-const rangeZ = 1.0364
-
-// timeLambdas are the ridges the log-linear time models choose between, nested.
-var timeLambdas = []float64{0.3, 1, 3, 10}
-
 // fitRidge is the ridge of a model with no choice of lambda: just enough to stay solvable.
 const fitRidge = 1e-3
 
@@ -68,52 +62,6 @@ func shares(c Commission) ([]float64, bool) {
 	return out, true
 }
 
-// features is a commission's feature vector, ok false when one cannot be computed (log of 0).
-type features func(Commission) ([]float64, bool)
-
-// logLinear is a ridge log-linear model of a target on a feature vector.
-type logLinear struct {
-	name     string
-	target   Target
-	features features
-	lambda   float64
-	model    forecast.LogModel
-	fitted   bool
-}
-
-func (m *logLinear) Name() string { return m.name }
-
-func (m *logLinear) Fit(train []Commission) {
-	var xs [][]float64
-	var ys []float64
-	for _, c := range having(train, m.target) {
-		if x, ok := m.features(c); ok {
-			y, _ := m.target.Of(c)
-			xs, ys = append(xs, x), append(ys, y)
-		}
-	}
-	m.model, m.fitted = forecast.FitLogRidge(xs, ys, nil, m.lambda)
-}
-
-func (m *logLinear) Predict(c Commission) Forecast {
-	x, ok := m.features(c)
-	if !m.fitted || !ok {
-		return Forecast{}
-	}
-	p := m.model.Median(x)
-	w := math.Exp(rangeZ * m.model.Sigma)
-	return Forecast{P50: p, Low: p / w, High: p * w}
-}
-
-// ridged is a log-linear model whose lambda is chosen among timeLambdas inside every fit.
-func ridged(label string, t Target, f features) *Nested {
-	n := &Nested{Label: label, Target: t}
-	for _, l := range timeLambdas {
-		n.Candidates = append(n.Candidates, &logLinear{name: "λ " + num(l), target: t, features: f, lambda: l})
-	}
-	return n
-}
-
 // chainLength is how many pieces the longest dependency chain of the plan holds.
 func chainLength(g factory.Graph) int {
 	ones := make([]time.Duration, len(g.Pieces))
@@ -123,22 +71,22 @@ func chainLength(g factory.Graph) int {
 	return int(factory.EstimateDuration(g, nil, nil, ones, ones, "", len(g.Pieces)).P50 / time.Second)
 }
 
-// buildFeatures are [1, log pieces, log longest chain in pieces, mean grade, log planning time]:
+// buildFeatures are [log pieces, log longest chain in pieces, mean grade, log planning time]:
 // what is known once the plan is approved.
 func buildFeatures(c Commission) ([]float64, bool) {
 	if c.CommissionRecord.Pieces < 1 || c.PlanSec <= 0 || len(c.Graph.Pieces) == 0 || len(c.Pieces) == 0 {
 		return nil, false
 	}
-	return []float64{1, math.Log(float64(c.CommissionRecord.Pieces)), math.Log(float64(max(chainLength(c.Graph), 1))), meanGrade(c),
+	return []float64{math.Log(float64(c.CommissionRecord.Pieces)), math.Log(float64(max(chainLength(c.Graph), 1))), meanGrade(c),
 		math.Log(float64(c.PlanSec))}, true
 }
 
-// planFeatures are the planning-time model's: [1, log of the pieces the sizing model guessed].
+// planFeatures are the planning-time model's: [log of the pieces the sizing model guessed].
 func planFeatures(c Commission) ([]float64, bool) {
 	if c.GuessPieces < 1 {
 		return nil, false
 	}
-	return []float64{1, math.Log(float64(c.GuessPieces))}, true
+	return []float64{math.Log(float64(c.GuessPieces))}, true
 }
 
 // skippedBy counts the commissions a feature vector cannot be computed for.
@@ -176,25 +124,27 @@ func summed(_ Commission, d pieceDurations) time.Duration {
 	return total
 }
 
-// criticalPath schedules the plan graph as Guild does, at most guildconfig.DefaultWorkMaxBuilders at
-// once; a piece of the graph with no duration (not merged) counts as already done.
-func criticalPath(c Commission, d pieceDurations) time.Duration {
-	g := c.Graph
-	grades := make([]int, len(g.Pieces))
-	p50 := make([]time.Duration, len(g.Pieces))
-	finished := map[factory.PieceID]bool{}
-	gradeOf := make(map[string]int, len(c.Pieces))
-	for _, r := range c.Pieces {
-		gradeOf[r.PieceID] = r.Grade
-	}
-	for i, p := range g.Pieces {
-		x, ok := d[p.ID]
-		if !ok {
-			finished[p.ID] = true
+// criticalPath schedules the plan graph as Guild does, at most maxBuilders pieces at once; a
+// piece of the graph with no duration (not merged) counts as already done.
+func criticalPath(maxBuilders int) combiner {
+	return func(c Commission, d pieceDurations) time.Duration {
+		g := c.Graph
+		grades := make([]int, len(g.Pieces))
+		p50 := make([]time.Duration, len(g.Pieces))
+		finished := map[factory.PieceID]bool{}
+		gradeOf := make(map[string]int, len(c.Pieces))
+		for _, r := range c.Pieces {
+			gradeOf[r.PieceID] = r.Grade
 		}
-		grades[i], p50[i] = gradeOf[p.ID], x
+		for i, p := range g.Pieces {
+			x, ok := d[p.ID]
+			if !ok {
+				finished[p.ID] = true
+			}
+			grades[i], p50[i] = gradeOf[p.ID], x
+		}
+		return factory.EstimateDuration(g, grades, finished, p50, p50, "", maxBuilders).P50
 	}
-	return factory.EstimateDuration(g, grades, finished, p50, p50, "", guildconfig.DefaultWorkMaxBuilders).P50
 }
 
 // actualPieces is an oracle: it combines the durations the pieces actually took.
@@ -402,20 +352,6 @@ func (k *comparer) line(candidate, baseline Result) string {
 		shared(candidate, baseline))
 }
 
-func shared(a, b Result) int {
-	ids := make(map[string]bool, len(b.Points))
-	for _, p := range b.Points {
-		ids[p.WorkID] = true
-	}
-	n := 0
-	for _, p := range a.Points {
-		if ids[p.WorkID] {
-			n++
-		}
-	}
-	return n
-}
-
 func hours(sec float64) string { return num(sec / 3600) }
 
 func runTime(ds Dataset, o Options) ([]Section, error) {
@@ -476,10 +412,10 @@ func buildReport(cs []Commission, k *comparer) string {
 	recorded := Evaluate(cs, buildTime, Recorded("recorded approval forecast (n=4, no verdict)",
 		func(c Commission) Forecast { return Forecast{P50: float64(c.ForecastP50Sec)} }))
 	sumActual := Evaluate(cs, buildTime, actualPieces{"oracle: sum of actual piece durations", summed})
-	cpActual := Evaluate(cs, buildTime, actualPieces{"oracle: critical path of actual piece durations", criticalPath})
+	cpActual := Evaluate(cs, buildTime, actualPieces{"oracle: critical path of actual piece durations", criticalPath(guildconfig.DefaultWorkMaxBuilders)})
 	sumForecast := Evaluate(cs, buildTime, &forecastPieces{name: "sum of forecast piece durations", combine: summed})
-	cpForecast := Evaluate(cs, buildTime, &forecastPieces{name: "critical path of forecast piece durations", combine: criticalPath})
-	linear := Evaluate(cs, buildTime, ridged("log-linear (nested λ)", buildTime, buildFeatures))
+	cpForecast := Evaluate(cs, buildTime, &forecastPieces{name: "critical path of forecast piece durations", combine: criticalPath(guildconfig.DefaultWorkMaxBuilders)})
+	linear := Evaluate(cs, buildTime, ridge("log-linear (nested λ)", buildTime, buildFeatures))
 	var b strings.Builder
 	b.WriteString("## Build time\n\n")
 	b.WriteString("Build time runs from the plan's approval to the last piece merged (building plus owner wait while building). Critical paths schedule the plan graph as Guild does, at most " +
@@ -517,7 +453,7 @@ func ownerReport(cs []Commission, k *comparer) string {
 	return b.String()
 }
 
-func recordedPlanning() Predictor {
+func recordedPlanTime() Predictor {
 	return Recorded("recorded planning estimate", func(c Commission) Forecast { return Forecast{P50: float64(c.PlanningP50Sec)} })
 }
 
@@ -526,17 +462,17 @@ func refitPlanning() Predictor {
 }
 
 func planPredictor() Predictor {
-	return firstOf{"recorded planning estimate, else refit, else median", []Predictor{recordedPlanning(), refitPlanning(), MedianOf(planAgent)}}
+	return firstOf{"recorded planning estimate, else refit, else median", []Predictor{recordedPlanTime(), refitPlanning(), MedianOf(planAgent)}}
 }
 
 func totalReport(cs []Commission, k *comparer) string {
 	planRows := []Result{
 		Evaluate(cs, planAgent, MedianOf(planAgent)),
-		Evaluate(cs, planAgent, recordedPlanning()),
+		Evaluate(cs, planAgent, recordedPlanTime()),
 		Evaluate(cs, planAgent, refitPlanning()),
 		Evaluate(cs, planAgent, planPredictor()),
 	}
-	full := composed{"planning + build agent + owner wait", []Predictor{planPredictor(), ridged("build agent", buildAgent, buildFeatures)}, &ownerWaitModel{}}
+	full := composed{"planning + build agent + owner wait", []Predictor{planPredictor(), ridge("build agent", buildAgent, buildFeatures)}, &ownerWaitModel{}}
 	ownerKnown := composed{"oracle: the same with the actual owner wait", full.agent, actualAmount("actual owner wait", ownerWaitSec)}
 	agentKnown := composed{"oracle: the actual agent time with the predicted owner wait",
 		[]Predictor{actualAmount("actual agent time", agentSec)}, &ownerWaitModel{}}

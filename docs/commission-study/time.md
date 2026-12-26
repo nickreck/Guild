@@ -28,7 +28,7 @@ Build time runs from the plan's approval to the last piece merged (building plus
 | oracle: critical path of actual piece durations | 54 | ×1.01 | 1.04 | n/a |
 | sum of forecast piece durations | 54 | ×1.74 | 0.916 | n/a |
 | critical path of forecast piece durations | 54 | ×1.67 | 1.08 | n/a |
-| log-linear (nested λ) | 54 | ×1.47 | 1.00 | 61.1% |
+| log-linear (nested λ) | 54 | ×1.49 | 1.00 | 61.1% |
 
 The log-linear model skips 0 commissions with no plan graph, no piece or no planning time.
 
@@ -38,7 +38,7 @@ Against the median:
 - oracle: critical path of actual piece durations ÷ median median miss: 0.390 (95% interval 0.263 to 0.580): beats the baseline (on 54 shared commissions)
 - sum of forecast piece durations ÷ median median miss: 0.671 (95% interval 0.420 to 1.05): no better than noise (on 54 shared commissions)
 - critical path of forecast piece durations ÷ median median miss: 0.645 (95% interval 0.420 to 0.978): beats the baseline (on 54 shared commissions)
-- log-linear (nested λ) ÷ median median miss: 0.568 (95% interval 0.376 to 0.902): beats the baseline (on 54 shared commissions)
+- log-linear (nested λ) ÷ median median miss: 0.573 (95% interval 0.375 to 0.912): beats the baseline (on 54 shared commissions)
 
 Critical path against the sum:
 
@@ -74,15 +74,15 @@ The composed prediction adds the planning prediction above, the build agent time
 | predictor | n | median miss | bias | in P15–P85 |
 | --- | --- | --- | --- | --- |
 | median | 54 | ×2.12 | 1.26 | 68.5% |
-| planning + build agent + owner wait | 54 | ×1.43 | 0.922 | n/a |
-| oracle: the same with the actual owner wait | 54 | ×1.39 | 0.935 | n/a |
+| planning + build agent + owner wait | 54 | ×1.45 | 0.922 | n/a |
+| oracle: the same with the actual owner wait | 54 | ×1.40 | 0.936 | n/a |
 | oracle: the actual agent time with the predicted owner wait | 54 | ×1.10 | 0.991 | n/a |
 
-- planning + build agent + owner wait ÷ median median miss: 0.674 (95% interval 0.469 to 0.945): beats the baseline (on 54 shared commissions)
+- planning + build agent + owner wait ÷ median median miss: 0.682 (95% interval 0.472 to 0.942): beats the baseline (on 54 shared commissions)
 
 ### Owner wait against agent time
 
-Over 54 commissions the composed prediction misses agent time by 58.3 hours in all and owner wait by 12.1 hours: owner wait is 17.2% of the summed absolute error, and 23.5% of a typical commission's (the median of each commission's own share). The two oracle rows show the same from the other side: the miss left when one part is known exactly.
+Over 54 commissions the composed prediction misses agent time by 56.7 hours in all and owner wait by 12.1 hours: owner wait is 17.6% of the summed absolute error, and 23.1% of a typical commission's (the median of each commission's own share). The two oracle rows show the same from the other side: the miss left when one part is known exactly.
 
 ## How many comparisons
 

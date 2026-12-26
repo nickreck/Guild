@@ -23,13 +23,10 @@ func diamond() Commission {
 func TestCriticalPathOfADiamondFollowsTheBuilderLimit(t *testing.T) {
 	c := diamond()
 	d := actualDurations(c)
-	if got := criticalPath(c, d); got != 40*time.Minute {
-		t.Errorf("critical path at %d builders = %v, want 40m (a, then b and c side by side)", 3, got)
-	}
-	one := factory.EstimateDuration(c.Graph, []int{3, 2, 1}, nil, []time.Duration{10 * time.Minute, 20 * time.Minute, 30 * time.Minute},
-		nil, "", 1).P50
-	if one != 60*time.Minute {
-		t.Errorf("one builder = %v, want 60m (one after another)", one)
+	for builders, want := range map[int]time.Duration{1: 60 * time.Minute, 3: 40 * time.Minute} {
+		if got := criticalPath(builders)(c, d); got != want {
+			t.Errorf("critical path at %d builders = %v, want %v", builders, got, want)
+		}
 	}
 	if got := summed(c, d); got != 60*time.Minute {
 		t.Errorf("sum = %v, want 60m", got)
@@ -39,7 +36,7 @@ func TestCriticalPathOfADiamondFollowsTheBuilderLimit(t *testing.T) {
 func TestCriticalPathCountsAnUnmergedPieceAsDone(t *testing.T) {
 	c := diamond()
 	c.Pieces = c.Pieces[1:]
-	if got := criticalPath(c, actualDurations(c)); got != 30*time.Minute {
+	if got := criticalPath(3)(c, actualDurations(c)); got != 30*time.Minute {
 		t.Errorf("critical path without a = %v, want 30m", got)
 	}
 }
@@ -118,7 +115,7 @@ func TestTheBuildModelRecoversAKnownModel(t *testing.T) {
 	for i := range 30 {
 		cs = append(cs, linearCommission(i))
 	}
-	r := Evaluate(cs, buildTime, ridged("nested", buildTime, buildFeatures))
+	r := Evaluate(cs, buildTime, ridge("nested", buildTime, buildFeatures))
 	if r.N != 30 || r.Miss > 1.05 {
 		t.Errorf("n %d miss %v, want 30 scored within ×1.05", r.N, r.Miss)
 	}
@@ -170,7 +167,7 @@ func TestForecastPiecesScheduleTheRefittedDurations(t *testing.T) {
 		train = append(train, c)
 	}
 	sum := &forecastPieces{combine: summed}
-	cp := &forecastPieces{combine: criticalPath}
+	cp := &forecastPieces{combine: criticalPath(3)}
 	sum.Fit(train)
 	cp.Fit(train)
 	if got := sum.Predict(diamond()).P50; math.Abs(got-1800) > 2 {
