@@ -136,14 +136,20 @@ func Compare(candidate, baseline Result, seed uint64) (ratio, lo, hi float64) {
 	}
 	ratio = medianMiss(a) / medianMiss(b)
 	rng := rand.New(rand.NewPCG(seed, 0))
-	ratios := make([]float64, bootstrapResamples)
+	ratios := make([]float64, 0, bootstrapResamples)
 	ra, rb := make([]Point, len(a)), make([]Point, len(a))
-	for i := range ratios {
+	for range bootstrapResamples {
 		for j := range ra {
 			k := rng.IntN(len(a))
 			ra[j], rb[j] = a[k], b[k]
 		}
-		ratios[i] = medianMiss(ra) / medianMiss(rb)
+		// A perfect baseline (miss 1) makes the ratio meaningless, so that resample is dropped.
+		baseMiss := medianMiss(rb)
+		r := medianMiss(ra) / baseMiss
+		if baseMiss == 1 || math.IsNaN(r) || math.IsInf(r, 0) {
+			continue
+		}
+		ratios = append(ratios, r)
 	}
 	slices.Sort(ratios)
 	return ratio, quantile(ratios, 0.025), quantile(ratios, 0.975)
@@ -162,7 +168,7 @@ type Nested struct {
 // Name is the label of the nested choice.
 func (n *Nested) Name() string { return n.Label }
 
-// Fit chooses a candidate on the training commissions and fits it on them.
+// Fit chooses a candidate on the training commissions that have the target and fits it on them.
 func (n *Nested) Fit(train []Commission) {
 	inner := having(train, n.Target)
 	best := math.Inf(1)
@@ -177,7 +183,7 @@ func (n *Nested) Fit(train []Commission) {
 		}
 	}
 	if n.chosen != nil {
-		n.chosen.Fit(train)
+		n.chosen.Fit(inner)
 	}
 }
 

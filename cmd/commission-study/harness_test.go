@@ -210,7 +210,7 @@ func TestResultTableAndVerdict(t *testing.T) {
 			t.Errorf("verdict(%v, %v) = %q, want %q", c.lo, c.hi, got, c.want)
 		}
 	}
-	a := Result{Predictor: "a", Points: []Point{{WorkID: "x", Actual: 1, Pred: Forecast{P50: 1}}}}
+	a := Result{Predictor: "a", Points: []Point{{WorkID: "x", Actual: 2, Pred: Forecast{P50: 1}}}}
 	if got := compareLine(a, a, 1); got != "a ÷ a median miss: 1.00 (95% interval 1.00 to 1.00): no better than noise." {
 		t.Errorf("compare line %q", got)
 	}

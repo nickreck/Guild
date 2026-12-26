@@ -218,3 +218,39 @@ func TestQuantileInterpolates(t *testing.T) {
 		t.Error("the median of nothing must be NaN")
 	}
 }
+
+// targetSpy predicts 1 and counts the commissions without the target it was fitted on.
+type targetSpy struct{ without int }
+
+func (s *targetSpy) Name() string { return "target spy" }
+
+func (s *targetSpy) Fit(train []Commission) {
+	for _, c := range train {
+		if _, ok := total.Of(c); !ok {
+			s.without++
+		}
+	}
+}
+
+func (s *targetSpy) Predict(Commission) Forecast { return Forecast{P50: 1} }
+
+func TestNestedFitsTheChosenCandidateOnlyOnCommissionsWithTheTarget(t *testing.T) {
+	cs := synthetic(6, func(p, _ int) float64 { return float64(p) })
+	cs[2].TotalMicros = 0
+	spy := &targetSpy{}
+	n := &Nested{Label: "nested", Target: total, Candidates: []Predictor{spy}}
+	n.Fit(cs)
+	if n.Chosen() != "target spy" || spy.without != 0 {
+		t.Errorf("chose %q; fitted on %d commissions without the target", n.Chosen(), spy.without)
+	}
+}
+
+func TestComparePerfectBaselineGivesNoInterval(t *testing.T) {
+	cs := synthetic(10, func(p, i int) float64 { return 1e6 * float64(p) * noise(i) })
+	perfect := Evaluate(cs, total, Recorded("perfect", func(c Commission) Forecast { return Forecast{P50: float64(c.TotalMicros)} }))
+	other := Evaluate(cs, total, MedianOf(total))
+	_, lo, hi := Compare(other, perfect, 1)
+	if !math.IsNaN(lo) || !math.IsNaN(hi) || verdict(lo, hi) != "too little data" {
+		t.Errorf("against a perfect baseline the interval is [%v, %v], want n/a", lo, hi)
+	}
+}
