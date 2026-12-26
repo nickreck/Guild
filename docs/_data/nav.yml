@@ -72,6 +72,21 @@
     - title: Events
       page: events.md
 
+- title: Studies
+  pages:
+    - title: Commission cost and time
+      page: commission-study.md
+    - title: Cost
+      page: commission-study/cost.md
+    - title: Time
+      page: commission-study/time.md
+    - title: Rubrics and grades
+      page: commission-study/rubric.md
+    - title: Dials
+      page: commission-study/dials.md
+    - title: Sandbox noise
+      page: commission-study/sandbox.md
+
 - title: Contribute
   pages:
     - title: Join the guild

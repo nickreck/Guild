@@ -33,6 +33,7 @@ Commissions come first here, because a commission is the careful way to work. An
 | [Settings](settings.md) | Every setting, color schemes, the keymap |
 | [Command line](command-line.md) | Every command and flag |
 | [Upgrading](upgrading.md) | Keep Guild up to date |
+| [Commission cost and time study](commission-study.md) | How well a commission's cost and wall time can be predicted, and what to ship |
 
 ## I want to build on it or work on it
 
