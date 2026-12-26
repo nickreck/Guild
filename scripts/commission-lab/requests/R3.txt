@@ -1,0 +1,1 @@
+Rename the type Book to Volume everywhere in the module (code and tests), and update the README to match.

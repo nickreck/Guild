@@ -1,0 +1,5 @@
+# request arm extra-flags... (each line runs 3 times; at most 4 at once)
+R1 preset
+R2 preset
+R3 preset
+R1 discovery5 --dial discovery=5
