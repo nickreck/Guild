@@ -1,0 +1,1 @@
+Add a function Longest(s Shelf) (Book, bool) that returns the book with the most pages (false when the shelf is empty), with a table test.
