@@ -40,8 +40,8 @@ type WorkCreateRequest struct {
 	// Autonomy is 1 to 9; 0 uses the work_autonomy setting.
 	Autonomy int `json:"autonomy,omitempty"`
 	// Dials fine-tune the autonomy preset: each 1 to 5, and a dial that is 0 or left out takes the
-	// preset's value. Left out entirely, the preset applies as it is. Code review and test level are
-	// always at the strictest: values given for them are ignored.
+	// preset's value. Left out entirely, the preset applies as it is. Code review, test level and plan
+	// detail are always at the strictest: values given for them are ignored.
 	Dials *work.Dials `json:"dials,omitempty"`
 	// PlannerModel and PlannerEffort choose the planner of this request (a Claude chat model);
 	// empty uses work_planner_model / work_planner_effort. ManagerModel and ManagerEffort are the
@@ -194,14 +194,14 @@ type WorkPolicyReply struct {
 	Dispositions []string          `json:"dispositions"`
 	Presets      []work.PresetInfo `json:"presets"`
 	// Dials are the job settings the owner can fine-tune, in display order, with the label and
-	// description of every level. Code review and test level are left out: they are always at the
-	// strictest.
+	// description of every level. Code review, test level and plan detail are left out: they are
+	// always at the strictest.
 	Dials []work.DialInfo `json:"dials"`
 }
 
 // WorkAutonomyRequest is POST /v1/work/{id}/autonomy. Level alone resets the job to that preset;
 // with dials the preset is fine-tuned (each 1 to 5, 0 takes the preset's value), and level 0 then
-// keeps the job's level. Code review and test level stay at the strictest whatever is sent.
+// keeps the job's level. Code review, test level and plan detail stay at the strictest whatever is sent.
 type WorkAutonomyRequest struct {
 	Level int         `json:"level"`
 	Dials *work.Dials `json:"dials,omitempty"`

@@ -458,7 +458,7 @@ func TestForecastModelsAreTheCloudsWhenItHasOne(t *testing.T) {
 func experimentPolicy(level int, arm string) string {
 	var d *Dials
 	if arm == ArmMax {
-		d = &Dials{Discovery: MaxDial, PlanDetail: MaxDial}
+		d = &Dials{Discovery: MaxDial}
 	}
 	pol := PolicyFor(level, d)
 	pol.Experiment = arm

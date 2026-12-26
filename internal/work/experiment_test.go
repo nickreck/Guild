@@ -21,9 +21,9 @@ func TestDialExperimentIsOffByDefault(t *testing.T) {
 	}
 }
 
-// An owner who set either dial chose it: the commission is marked and left alone, never randomised.
+// An owner who set Discovery chose it: the commission is marked and left alone, never randomised.
 func TestDialExperimentLeavesTheOwnersDialsAlone(t *testing.T) {
-	for _, asked := range []*Dials{{Discovery: 2}, {PlanDetail: 1}, {Discovery: 5, PlanDetail: 5}} {
+	for _, asked := range []*Dials{{Discovery: 2}, {Discovery: 5, Supervision: 1}} {
 		got, arm := AssignDialArm(asked, 1, ArmCounts{}, roll(0), always(true))
 		if arm != ArmOwner || got != asked {
 			t.Errorf("%+v: arm %q, dials %+v", asked, arm, got)
@@ -66,15 +66,15 @@ func TestDialExperimentBalancesTheArms(t *testing.T) {
 	}
 }
 
-// The max arm raises Discovery and Plan detail to the strictest and keeps every other dial the
+// The max arm raises Discovery to the strictest and keeps every other dial the
 // request fine-tuned, without changing the request; the preset arm changes nothing.
-func TestDialExperimentMaxArmSetsOnlyTheTwoDials(t *testing.T) {
+func TestDialExperimentMaxArmSetsOnlyDiscovery(t *testing.T) {
 	asked := &Dials{Supervision: 2, ConsultRights: 4}
 	got, arm := AssignDialArm(asked, 1, ArmCounts{}, roll(0), always(true))
-	if arm != ArmMax || got.Discovery != MaxDial || got.PlanDetail != MaxDial || got.Supervision != 2 || got.ConsultRights != 4 {
+	if arm != ArmMax || got.Discovery != MaxDial || got.PlanDetail != 0 || got.Supervision != 2 || got.ConsultRights != 4 {
 		t.Fatalf("arm %q, dials %+v", arm, got)
 	}
-	if asked.Discovery != 0 || asked.PlanDetail != 0 {
+	if asked.Discovery != 0 {
 		t.Fatalf("the request was changed: %+v", asked)
 	}
 	pol := PolicyFor(3, got)

@@ -7,7 +7,8 @@ import (
 
 // Dials are the eight job settings behind the autonomy slider, each 1 (loosest) to 5 (strictest).
 // A slider position is a preset vector of dials; the owner may fine-tune the first six. Code review
-// and test level are always at the strictest (withStrictQualityBar). The policy (gates and prompt
+// and test level are always at the strictest (withStrictQualityBar), and so is plan detail
+// (withPinnedDials). The policy (gates and prompt
 // texts) is resolved from the dials (ResolveDials), never the other way round.
 type Dials struct {
 	// Discovery is how much the planner investigates before it plans.
@@ -44,11 +45,11 @@ const (
 var DialIDs = []string{DialDiscovery, DialRequirements, DialPlannerFreedom, DialPlanDetail, DialSupervision, DialConsultRights, DialCodeReview, DialTestLevel}
 
 // TunableDialIDs lists the ids of the dials the owner can change, in display order: every dial but
-// code review and test level.
+// code review, test level and plan detail, which are always at the strictest.
 func TunableDialIDs() []string {
 	out := make([]string, 0, len(DialIDs))
 	for _, id := range DialIDs {
-		if !IsQualityDial(id) {
+		if !IsPinnedDial(id) {
 			out = append(out, id)
 		}
 	}
@@ -58,6 +59,10 @@ func TunableDialIDs() []string {
 // IsQualityDial says the dial named id is code review or test level, which are always at the
 // strictest and cannot be changed.
 func IsQualityDial(id string) bool { return id == DialCodeReview || id == DialTestLevel }
+
+// IsPinnedDial says the dial named id is always at the strictest and cannot be changed: code
+// review and test level (the quality bar) and plan detail, which the owner has no use for loosening.
+func IsPinnedDial(id string) bool { return IsQualityDial(id) || id == DialPlanDetail }
 
 // MinDial, MaxDial and DefaultDial bound one dial; DefaultDial is the middle, what every preset uses
 // for consult rights, and what a stored value that is unset or out of range reads as.
@@ -125,7 +130,7 @@ func (d Dials) Validate() error {
 // dial that is 0 takes the position's value, and code review and test level are not checked,
 // because whatever was asked for them is replaced by the strictest.
 func (d Dials) ValidateAt(level int) error {
-	return d.FillFrom(PresetDials(level)).withStrictQualityBar().Validate()
+	return d.FillFrom(PresetDials(level)).withPinnedDials().Validate()
 }
 
 // FillFrom sets every dial that is 0 to its value in base. A value outside 0 to 5 is left for
@@ -165,12 +170,12 @@ func (d Dials) Changed(o Dials) []string {
 // planner freedom, plan detail, supervision, consult rights, code review, test level. Code review and
 // test level are at the strictest in every position.
 var presetDials = [MaxLevel]Dials{
-	{1, 1, 1, 1, 1, 3, 5, 5}, // Free rein
-	{1, 1, 2, 1, 2, 3, 5, 5}, // Hands off
-	{2, 2, 2, 2, 2, 3, 5, 5}, // Light touch
-	{2, 2, 3, 3, 3, 3, 5, 5}, // Plan check
-	{3, 3, 4, 3, 3, 3, 5, 5}, // Balanced
-	{4, 4, 4, 4, 4, 3, 5, 5}, // Careful
+	{1, 1, 1, 5, 1, 3, 5, 5}, // Free rein
+	{1, 1, 2, 5, 2, 3, 5, 5}, // Hands off
+	{2, 2, 2, 5, 2, 3, 5, 5}, // Light touch
+	{2, 2, 3, 5, 3, 3, 5, 5}, // Plan check
+	{3, 3, 4, 5, 3, 3, 5, 5}, // Balanced
+	{4, 4, 4, 5, 4, 3, 5, 5}, // Careful
 	{5, 4, 5, 5, 4, 3, 5, 5}, // Close
 	{5, 5, 5, 5, 4, 3, 5, 5}, // Very close
 	{5, 5, 5, 5, 5, 3, 5, 5}, // Strict
@@ -322,12 +327,12 @@ type DialInfo struct {
 	Levels      []DialLevelInfo `json:"levels"`
 }
 
-// DialInfos are the dials the owner can change, in display order: every dial but code review and
-// test level, which are always at the strictest.
+// DialInfos are the dials the owner can change, in display order: every dial but code review, test
+// level and plan detail, which are always at the strictest.
 func DialInfos() []DialInfo {
 	out := make([]DialInfo, 0, len(dialDefs))
 	for _, d := range dialDefs {
-		if IsQualityDial(d.id) {
+		if IsPinnedDial(d.id) {
 			continue
 		}
 		info := DialInfo{ID: d.id, Label: d.label, Description: d.description}
@@ -337,6 +342,14 @@ func DialInfos() []DialInfo {
 		out = append(out, info)
 	}
 	return out
+}
+
+// withPinnedDials is d with every pinned dial at the strictest, whatever was asked: the quality bar
+// and plan detail.
+func (d Dials) withPinnedDials() Dials {
+	d = d.withStrictQualityBar()
+	d.PlanDetail = MaxDial
+	return d
 }
 
 // withStrictQualityBar is d with code review and test level at the strictest, whatever was asked.
@@ -369,7 +382,7 @@ const signOffNote = "the acceptance criteria are signed off"
 // builders' and reviewers' questions. Level and Name are left for the caller (PolicyFor); risky
 // always asks, and code review and test level are always at the strictest.
 func ResolveDials(d Dials) Policy {
-	d = d.normalized().withStrictQualityBar()
+	d = d.normalized().withPinnedDials()
 	fg := freedomGates[d.PlannerFreedom-1]
 	gates := map[string]Gate{
 		string(ClassApproach):     g(fg[0]),
@@ -428,7 +441,7 @@ func PolicyFor(level int, d *Dials) Policy {
 		return Resolve(level)
 	}
 	preset := PresetDials(level)
-	full := d.FillFrom(preset).withStrictQualityBar()
+	full := d.FillFrom(preset).withPinnedDials()
 	p := ResolveDials(full)
 	p.Level, p.Name, p.Custom = level, presets[level-1].name, full != preset
 	return p

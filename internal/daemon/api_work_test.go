@@ -545,12 +545,12 @@ func TestWorkPolicyEndpointListsTheDials(t *testing.T) {
 	w := newWorkHarness(t)
 	var p WorkPolicyReply
 	w.want(200, "GET", "/v1/work/policy", nil, &p)
-	if len(p.Dials) != 6 || p.Dials[0].ID != "discovery" || p.Dials[5].ID != "consult_rights" || len(p.Dials[0].Levels) != 5 || p.Dials[0].Levels[0].Label == "" {
+	if len(p.Dials) != 5 || p.Dials[0].ID != "discovery" || p.Dials[4].ID != "consult_rights" || len(p.Dials[0].Levels) != 5 || p.Dials[0].Levels[0].Label == "" {
 		t.Fatalf("%+v", p.Dials)
 	}
 	for _, d := range p.Dials {
-		if d.ID == work.DialCodeReview || d.ID == work.DialTestLevel {
-			t.Fatalf("code review and testing are not offered: %+v", p.Dials)
+		if work.IsPinnedDial(d.ID) {
+			t.Fatalf("code review, testing and plan detail are not offered: %+v", p.Dials)
 		}
 	}
 	if p.Presets[4].Policy.Dials != work.PresetDials(5) || p.Presets[0].Policy.Dials.Discovery != 1 {

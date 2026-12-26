@@ -44,16 +44,16 @@ func TestWorkDialFlags(t *testing.T) {
 	if err != nil || req.Autonomy != 7 || req.Dials == nil || req.Dials.Discovery != 5 || req.Dials.ConsultRights != 1 || req.Dials.PlanDetail != 0 {
 		t.Fatalf("%+v %v", req.Dials, err)
 	}
-	// Code review and testing are always at the strictest: asking for them fails, in plain words.
-	for _, args := range [][]string{{"x", "--dial", "code_review=4"}, {"x", "--dial", "test_level=5"}} {
+	// Code review, testing and plan detail are always at the strictest: asking for them fails, in plain words.
+	for _, args := range [][]string{{"x", "--dial", "code_review=4"}, {"x", "--dial", "test_level=5"}, {"x", "--dial", "plan_detail=2"}} {
 		if _, _, _, err := parseWorkNew(args); !errors.Is(err, errQualityBarFixed) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
-	if _, err := parseWorkAutonomy([]string{"--dial", "code_review=4"}); err == nil || err.Error() != "code review and testing are always at the strictest and can't be changed" {
+	if _, err := parseWorkAutonomy([]string{"--dial", "code_review=4"}); err == nil || err.Error() != "code review, testing and plan detail are always at the strictest and can't be changed" {
 		t.Errorf("work autonomy --dial code_review: %v", err)
 	}
-	if strings.Contains(workAutonomyUsage, "code_review") || strings.Contains(workAutonomyUsage, "test_level") || strings.Contains(workUsage, "--shape") {
+	if strings.Contains(workAutonomyUsage, "code_review") || strings.Contains(workAutonomyUsage, "plan_detail") || strings.Contains(workAutonomyUsage, "test_level") || strings.Contains(workUsage, "--shape") {
 		t.Errorf("the usage lists only what can be changed: %s / %s", workAutonomyUsage, workUsage)
 	}
 	if req, _, _, _ = parseWorkNew([]string{"x"}); req.Dials != nil {

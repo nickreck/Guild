@@ -232,7 +232,7 @@ const (
 )
 
 // Dials are the involvement dials of the Mac's fine-tune editor, each MinDial to MaxDial, or 0 for
-// the preset's value. The Mac keeps code review and test level at the strictest whatever is sent.
+// the preset's value. The Mac keeps code review, test level and plan detail at the strictest whatever is sent.
 type Dials struct {
 	Discovery      int `json:"discovery,omitempty"`
 	Requirements   int `json:"requirements,omitempty"`

@@ -118,15 +118,15 @@ func TestQualityBarIsAlwaysTheStrictest(t *testing.T) {
 		t.Fatal(bar)
 	}
 	infos := DialInfos()
-	if len(infos) != 6 {
-		t.Fatalf("six dials are offered: %+v", infos)
+	if len(infos) != 5 {
+		t.Fatalf("five dials are offered: %+v", infos)
 	}
 	for _, d := range infos {
-		if IsQualityDial(d.ID) {
+		if IsPinnedDial(d.ID) {
 			t.Fatalf("%s is offered", d.ID)
 		}
 	}
-	if got := TunableDialIDs(); !reflect.DeepEqual(got, []string{DialDiscovery, DialRequirements, DialPlannerFreedom, DialPlanDetail, DialSupervision, DialConsultRights}) {
+	if got := TunableDialIDs(); !reflect.DeepEqual(got, []string{DialDiscovery, DialRequirements, DialPlannerFreedom, DialSupervision, DialConsultRights}) {
 		t.Fatalf("tunable ids: %v", got)
 	}
 	var x Dials
@@ -286,8 +286,8 @@ func TestPlannerSeesEveryDial(t *testing.T) {
 	if !strings.Contains(PolicyFor(5, &c5).Render(), "When a builder or reviewer consults you") {
 		t.Error("non-default consult rights are spelled out")
 	}
-	if len(DialInfos()) != 6 || len(DialInfos()[0].Levels) != 5 {
-		t.Fatal("six dials of five levels")
+	if len(DialInfos()) != 5 || len(DialInfos()[0].Levels) != 5 {
+		t.Fatal("five dials of five levels")
 	}
 	for _, d := range DialInfos() {
 		for _, l := range d.Levels {

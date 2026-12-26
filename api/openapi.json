@@ -15461,7 +15461,7 @@
               }
             }
           },
-          "description": "objective and repo are required. autonomy is 1 to 9 (0 uses the work_autonomy setting). dials fine-tune the preset; code review and test level are always at the strictest, so values for them are ignored. The master decides the kind of objective itself. planner_model and planner_effort choose the planner (a Claude chat model; 400 otherwise) and override work_planner_model and work_planner_effort, which fall back to work_manager_model and work_manager_effort; manager_model and manager_effort are the older names of the same fields. cost_cap_usd is the item's own cost cap (0 uses work_cost_cap_usd); review_rounds (1 to 10) and consult_limit (1 to 100) override work_review_rounds and work_consult_limit. Attachments are saved and their paths sent to the manager.",
+          "description": "objective and repo are required. autonomy is 1 to 9 (0 uses the work_autonomy setting). dials fine-tune the preset; code review, test level and plan detail are always at the strictest, so values for them are ignored. The master decides the kind of objective itself. planner_model and planner_effort choose the planner (a Claude chat model; 400 otherwise) and override work_planner_model and work_planner_effort, which fall back to work_manager_model and work_manager_effort; manager_model and manager_effort are the older names of the same fields. cost_cap_usd is the item's own cost cap (0 uses work_cost_cap_usd); review_rounds (1 to 10) and consult_limit (1 to 100) override work_review_rounds and work_consult_limit. Attachments are saved and their paths sent to the manager.",
           "required": true
         },
         "responses": {
@@ -15611,7 +15611,7 @@
             "description": "A failure, with the reason in words"
           }
         },
-        "summary": "The nine autonomy presets and the job dials the owner can fine-tune: each preset's resolved policy (its dial vector, decision class by disposition matrix and the planner texts) and its three display groups (decides alone, decides and tells you, asks first), then every dial the owner can fine-tune with the label and description of its five levels. Code review and test level are left out of the dial list: they are always at the strictest. The app does not duplicate the matrix or the dial texts."
+        "summary": "The nine autonomy presets and the job dials the owner can fine-tune: each preset's resolved policy (its dial vector, decision class by disposition matrix and the planner texts) and its three display groups (decides alone, decides and tells you, asks first), then every dial the owner can fine-tune with the label and description of its five levels. Code review, test level and plan detail are left out of the dial list: they are always at the strictest. The app does not duplicate the matrix or the dial texts."
       }
     },
     "/v1/work/questions": {
@@ -15999,7 +15999,7 @@
             "description": "A failure, with the reason in words"
           }
         },
-        "summary": "Move the autonomy slider or fine-tune the job's dials: re-resolves and stores the policy, writes an autonomy_changed entry and delivers the new policy to the manager as a message. Code review and test level are always at the strictest: values sent for them are ignored. A level alone resets to that preset; other dials out of 1 to 5 are refused with 400. The policy already in force again changes nothing. 409 when the item is closed."
+        "summary": "Move the autonomy slider or fine-tune the job's dials: re-resolves and stores the policy, writes an autonomy_changed entry and delivers the new policy to the manager as a message. Code review, test level and plan detail are always at the strictest: values sent for them are ignored. A level alone resets to that preset; other dials out of 1 to 5 are refused with 400. The policy already in force again changes nothing. 409 when the item is closed."
       }
     },
     "/v1/work/{id}/bugs": {

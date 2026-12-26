@@ -39,15 +39,15 @@ func CountArms(works []store.Work, level int) ArmCounts {
 
 // AssignDialArm decides whether a new commission joins the dial experiment and in which arm. share
 // is work_dial_experiment: 0 never joins and so returns d untouched with no arm. A commission whose
-// request already sets Discovery or Plan detail is the owner's choice (ArmOwner) and is left as
+// request already sets Discovery is the owner's choice (ArmOwner) and is left as
 // asked. Otherwise it joins with probability share (roll gives a number in [0, 1)), in the arm that
 // has fewer commissions of its slider position so far, a tie broken by coin, and the arm ArmMax
-// returns dials with Discovery and Plan detail at MaxDial and every other dial as requested.
+// returns dials with Discovery at MaxDial and every other dial as requested (Plan detail is always at the strictest).
 func AssignDialArm(d *Dials, share float64, counts ArmCounts, roll func() float64, coin func() bool) (*Dials, string) {
 	if share <= 0 {
 		return d, ""
 	}
-	if d != nil && (d.Discovery != 0 || d.PlanDetail != 0) {
+	if d != nil && (d.Discovery != 0) {
 		return d, ArmOwner
 	}
 	if roll() >= share {
@@ -61,6 +61,6 @@ func AssignDialArm(d *Dials, share float64, counts ArmCounts, roll func() float6
 	if d != nil {
 		out = *d
 	}
-	out.Discovery, out.PlanDetail = MaxDial, MaxDial
+	out.Discovery = MaxDial
 	return &out, ArmMax
 }
