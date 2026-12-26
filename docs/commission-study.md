@@ -17,7 +17,7 @@ the whole interval is below 1. Nothing here is a verdict on a single piece.
 
 | question | best honest predictor | median miss | against | ratio (95% interval) | verdict |
 | --- | --- | --- | --- | --- | --- |
-| 1. total cost at plan approval | served forecast refitted on history (nested choice of served sets) | ×1.20 | served refit, base set ×1.24 | 1.03 (0.938 to 1.07) for base | no better than noise: today's forecast is already the best of its family |
+| 1. total cost at plan approval | served forecast refitted on history (nested choice of served sets) | ×1.20 | served refit, base set ×1.24 | nested ÷ base 0.97 (0.935 to 1.07) | no better than noise: today's forecast is already the best of its family |
 | 1. total cost at kickoff | kickoff log-linear, λ nested | ×2.04 | median total ×2.58 | 0.790 (0.600 to 1.04) | no better than noise; too wide to use as a number |
 | 1. planning cost at kickoff | recorded planning estimate (today) | ×1.51 (n=25) | not beaten | the median, refit and log-linear all score 1.00 to 1.14 against it | no alternative beats it |
 | 1. master cost after planning | master log-linear, + Σ depends_on | ×1.42 | served master refit ×1.63 | 0.872 (0.791 to 0.983) | beats the baseline; one of five variants tried, so a lead to confirm on new commissions |
@@ -28,8 +28,8 @@ the whole interval is below 1. Nothing here is a verdict on a single piece.
 | 3. searched weights | weights searched inside each fold | ×1.37 | stored final grade ×1.52 | 0.901 (0.822 to 1.07) | no better than noise |
 | 3. commission duration, grade | any grade formula | ×1.50 to ×1.71 | stored final grade ×1.64 | 0.884 to 1.05 | no formula beats noise on time |
 | 4. dials | observational only | see [dials](commission-study/dials.md) | | | 6 intervals of 32 exclude zero; about 1.6 would by chance |
-| 5. mid-flight, after 1 / 2 / 3 merged pieces | nested correction (usually no correction) | ×1.41 / ×1.40 / ×1.60 | served piece refit ×1.37 / ×1.40 / ×1.56 | 1.03 / 1.00 / 1.03 | no better than noise at any k |
-| 6. run-to-run noise (sandbox) | pooled σ of log, 11 confounded runs | cost ×1.53, time ×1.98 | upper bounds | | not a clean floor: see [sandbox](commission-study/sandbox.md) |
+| 5. mid-flight, after 1 / 2 / 3 merged pieces | no correction (served piece refit) | ×1.37 / ×1.40 / ×1.56 | nested correction ×1.41 / ×1.40 / ×1.60 | nested ÷ no correction 1.03 / 1.00 / 1.03 | no better than noise at any k |
+| 6. run-to-run noise (sandbox) | none yet | | | | no usable noise floor yet: see [sandbox](commission-study/sandbox.md) |
 
 The findings in one paragraph: a commission's **approval-time cost** is predictable to about ×1.2
 from the history with today's served forecast, and nothing in this study beats it beyond noise
@@ -117,8 +117,8 @@ the served piece models. After the first merged piece, the nested correction mis
 ×1.37 for no correction (ratio 1.03, 1.00 to 1.07, n=37). After two, ×1.40 against ×1.40 (1.00, 1.00 to
 1.04, n=25). After three, ×1.60 against ×1.56 (1.03, 0.999 to 1.08, n=18). The nested choice picks
 no correction in 21 of 37, 24 of 25 and 13 of 18 folds. Correction from a commission's earlier pieces
-does not help at any k. The served piece models already beat the median (×3.68, ×2.58 and ×2.47
-against ×1.37, ×1.40 and ×1.56), but their P15 to P85 ranges are not calibrated at k=3 (39 to 44%
+does not help at any k. The served piece models miss less than the median (×3.68, ×2.58 and ×2.47
+against ×1.37, ×1.40 and ×1.56; no interval was computed), but their P15 to P85 ranges are not calibrated at k=3 (39 to 44%
 hold, n=18: too few to say more).
 
 ## 2. Commission wall time
@@ -166,6 +166,10 @@ Full tables: [rubric](commission-study/rubric.md).
 computed grade on all 85 pieces graded on the shipped categories. On the 106 pieces with another
 rubric version the grade differs on 21, which is expected: those rubrics carry their own weights.
 
+**Shipped weights and the stored computed grade.** Rounded shipped weights (×1.29 on builders plus
+reviewers) and the stored computed grade differ only on pieces graded with other rubric versions'
+weights. The stored computed grade is what Guild uses today, so it is the one to ship.
+
 **Grade formulas, commission cost.** Builders plus reviewers, summed from piece models, leave one
 commission out:
 
@@ -206,8 +210,7 @@ about 1.6 of them could exclude zero by chance alone.
 
 Six intervals exclude zero:
 
-- Requirements level 1 (cost −0.658, −1.06 to −0.179; time −0.797, −1.23 to −0.394; n=4). This is
-  the one the study checked first, and it rests on four commissions.
+- Requirements level 1 (cost −0.658, −1.06 to −0.179; time −0.797, −1.23 to −0.394; n=4).
 - Requirements level 5 (time +0.844, 0.323 to 1.48; n=4).
 - Supervision levels 1 and 2 (time −0.688 and −0.533; n=3 and n=8).
 - Rubric `97574b12` (cost +0.355, 0.081 to 0.630; n=15 against 29 for the reference rubric). Rubric
@@ -225,21 +228,9 @@ Mid-flight correction is covered with the cost figures above. It does not help a
 
 Full tables: [sandbox](commission-study/sandbox.md).
 
-The sandbox ran 11 finished lab commissions on the Haiku-only configuration. They shared one repo
-and ran four at a time. Guild flagged them as overlapping and their masters coordinated, so they
-are **not independent replicates**. Their spread is an upper bound on run-to-run noise, not a
-measure of it.
-
-| measure | pooled σ of log (df 7) | best possible median miss, exp(0.674σ) |
-| --- | --- | --- |
-| total cost | 0.628 | ×1.53 |
-| wall time | 1.01 | ×1.98 |
-
-The formula is the floor for a predictor that knows each request's true median. It is a floor only
-for repeats of the same request, and the commissions here are repeats of three requests. So today's
-approval forecast (×1.20) sits below these upper bounds, which says the bounds are loose, not that the
-forecast beats noise. The study cannot say how far above a true floor the forecast sits; a clean rerun
-(below) can.
+The sandbox gives no usable noise floor yet. Its eleven runs shared one repo and were flagged as
+overlapping, so they are not independent replicates. A clean rerun is how to find the floor (see
+[Rerun](#rerun)).
 
 The Discovery pilot (R1 at Discovery 5 against preset, 3 runs each) gives a cost ratio of medians of
 ×1.07 and a wall-time ratio of ×0.915. That is a pilot with too few runs for a verdict.
