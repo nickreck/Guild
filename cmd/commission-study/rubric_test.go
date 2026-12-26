@@ -89,11 +89,35 @@ func TestGradeSummaries(t *testing.T) {
 	if x, _ := topTwoMean(g); x != 3.5 {
 		t.Errorf("top-2 mean %v, want 3.5", x)
 	}
-	if x := trueFacts(g); x != 3 {
-		t.Errorf("true facts %v, want 3 (a fact both planner and code set counts once)", x)
+	if x, ok := trueFacts(g); !ok || x != 3 {
+		t.Errorf("true facts %v (ok %v), want 3 (a fact both planner and code set counts once)", x, ok)
 	}
 	if _, ok := topTwoMean(factory.Grade{Categories: g.Categories[:1]}); ok {
 		t.Error("a top-2 mean of one category")
+	}
+}
+
+func TestTrueFactsIsMissingWhenTheGradeRecordsNoFacts(t *testing.T) {
+	var factless factory.Grade
+	if err := json.Unmarshal([]byte(fixtureGradeJSON[1]), &factless); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := trueFacts(factless); ok {
+		t.Error("a grade with no fact record was counted as having no true facts")
+	}
+	none := gradeWith(shippedIDs, nil)
+	none.Categories[0].Yes, none.Categories[0].Code = []string{}, []string{}
+	if x, ok := trueFacts(none); !ok || x != 0 {
+		t.Errorf("a grade recording no true facts gave %v (ok %v), want 0", x, ok)
+	}
+	fromFacts := gradeWith(shippedIDs, nil)
+	fromFacts.Facts = []factory.FactResult{{ID: "a"}, {ID: "b"}}
+	if x, ok := trueFacts(fromFacts); !ok || x != 2 {
+		t.Errorf("facts list only gave %v (ok %v), want 2", x, ok)
+	}
+	c := Commission{Pieces: []wire.PieceRecord{{PieceID: "a"}, {PieceID: "b"}}, Grades: map[string]factory.Grade{"a": factless, "b": none}}
+	if n := piecesWithout([]Commission{c}, trueFacts); n != 1 {
+		t.Errorf("%d pieces without facts, want 1", n)
 	}
 }
 
@@ -217,6 +241,64 @@ func TestSearchedIsNestedAndKeepsOnePickPerFold(t *testing.T) {
 	}
 }
 
+// spyFold wraps a predictor and records every commission whose amounts are read while it is
+// being fitted; predicting one of those fails the test.
+type spyFold struct {
+	t       *testing.T
+	inner   Predictor
+	reading bool
+	read    map[string]bool
+	folds   int
+}
+
+func (s *spyFold) Name() string { return s.inner.Name() }
+
+func (s *spyFold) Fit(train []Commission) {
+	s.read, s.reading = map[string]bool{}, true
+	s.inner.Fit(train)
+	s.reading = false
+	s.folds++
+	if len(s.read) != len(train) {
+		s.t.Errorf("fold %d: the fit read %d commissions, want its %d training ones", s.folds, len(s.read), len(train))
+	}
+}
+
+func (s *spyFold) Predict(c Commission) Forecast {
+	if s.read[c.WorkID] {
+		s.t.Errorf("fold %d: the search read the held-out commission %s", s.folds, c.WorkID)
+	}
+	return s.inner.Predict(c)
+}
+
+func (s *spyFold) note(workID string) {
+	if s.reading {
+		s.read[workID] = true
+	}
+}
+
+func (s *spyFold) part(pp piecePart) piecePart {
+	amount := pp.amount
+	pp.amount = func(r wire.PieceRecord) float64 { s.note(r.WorkID); return amount(r) }
+	return pp
+}
+
+func (s *spyFold) target(t Target) Target {
+	of := t.Of
+	t.Of = func(c Commission) (float64, bool) { s.note(c.WorkID); return of(c) }
+	return t
+}
+
+func TestTheSearchNeverReadsTheHeldOutCommission(t *testing.T) {
+	cs := syntheticRubric(8, 7, byNovelty)
+	cost := rolledTargets[0]
+	spy := &spyFold{t: t}
+	parts := []piecePart{spy.part(builderCost), spy.part(reviewerCost)}
+	spy.inner = &searched{target: spy.target(cost.target), parts: parts, cats: shippedIDs}
+	if r := Evaluate(cs, cost.target, spy); r.N != len(cs) || spy.folds != len(cs) {
+		t.Errorf("%d scored over %d folds, want %d of each", r.N, spy.folds, len(cs))
+	}
+}
+
 func TestUnitWeightsStartFromTheShippedWeights(t *testing.T) {
 	unit, start := unitWeights([]string{"novelty", "history"})
 	if unit["novelty"] != 0.15 || start["novelty"] != 1 {
@@ -271,7 +353,9 @@ func TestRunRubricWritesBothSectionsDeterministically(t *testing.T) {
 	for _, want := range []string{"on 0 of", "## Piece misses per grade formula", "| shipped weights, rounded |",
 		"### Searched weights for builders+reviewers cost", "### Searched weights for sum of piece durations",
 		"searched weights (nested) ÷ stored final grade", "all-data searched weight", "folds picking it",
-		"## Caveat: grades also route", "| stored final grade | 10 |"} {
+		"## Caveat: grades also route", "| stored final grade | 10 |", "| stored computed grade (no floors) |",
+		"Floors lifted the grade of", "## How many comparisons", fmt.Sprintf("This page makes %d comparisons", 2*(11+len(shippedIDs))),
+		"one finding, not four", fmt.Sprintf("The true-facts formula skips %[1]d of %[1]d pieces", piecesWithout(cs, trueFacts))} {
 		if !strings.Contains(rubric, want) {
 			t.Errorf("rubric section lacks %q", want)
 		}

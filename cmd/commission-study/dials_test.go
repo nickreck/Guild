@@ -51,7 +51,10 @@ func TestALevelWithFewerThanThreeCommissionsIsTooFew(t *testing.T) {
 		cs = append(cs, dialCommission(i, 3, 1+i%3, 2, 1e6*float64(1+i)))
 	}
 	cs = append(cs, dialCommission(8, 5, 2, 2, 5e6), dialCommission(9, 5, 3, 2, 6e6))
-	out := dialTable(cs, discoveryDial(), rand.New(rand.NewPCG(1, 0)))
+	out, comparisons := dialTable(cs, discoveryDial(), rand.New(rand.NewPCG(1, 0)))
+	if comparisons != 0 {
+		t.Errorf("%d coefficients with one level of three or more, want 0", comparisons)
+	}
 	if !strings.Contains(out, "| 5 | 2 | $5.50 | 1.53 | too few | too few |") {
 		t.Errorf("level 5 (n 2) not marked too few:\n%s", out)
 	}
@@ -82,7 +85,8 @@ func TestDialsSectionIsObservationalAndCountsArms(t *testing.T) {
 	}
 	body := s.Markdown()
 	for _, want := range []string{"**Observational.**", "## Dial experiment arms", "| lean | 2 |", "| none | 1 |",
-		"| 01234567 | 1 |", "## Consult limit", "| default | 3 |"} {
+		"| 01234567 | 1 |", "## Consult limit", "| default | 3 |",
+		"These tables give 0 coefficient intervals at 95% with no correction"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dials section lacks %q:\n%s", want, body)
 		}

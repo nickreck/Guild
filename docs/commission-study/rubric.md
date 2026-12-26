@@ -8,6 +8,8 @@ The shipped weights, rounded as Guild rounds, give a grade other than the stored
 
 A category missing from a piece's rubric version is missing, not scored as 1: weighted means use the categories the piece has, and a single-category formula skips pieces without it.
 
+The true-facts formula skips 0 of 191 pieces whose stored grade carries no fact record, and a commission with such a piece is not scored on it.
+
 ## Piece misses per grade formula
 
 Log-linear per piece: builder cost on [grade, log builder price ratio], reviewer cost on [grade, log reviewer price ratio], duration on [grade]. Median miss factor, n pieces.
@@ -15,6 +17,7 @@ Log-linear per piece: builder cost on [grade, log builder price ratio], reviewer
 | formula | builder cost | reviewer cost | duration |
 | --- | --- | --- | --- |
 | stored final grade | ×1.86 (191) | ×1.35 (191) | ×1.80 (191) |
+| stored computed grade (no floors) | ×1.77 (191) | ×1.33 (191) | ×1.70 (191) |
 | no grade | ×2.01 (191) | ×1.37 (191) | ×2.06 (191) |
 | shipped weights, rounded | ×1.77 (191) | ×1.33 (191) | ×1.63 (191) |
 | shipped weights, unrounded | ×1.69 (191) | ×1.35 (191) | ×1.58 (191) |
@@ -41,6 +44,7 @@ Log-linear per piece: builder cost on [grade, log builder price ratio], reviewer
 | formula | n | median miss | bias | ÷ stored final (95% interval) | verdict |
 | --- | --- | --- | --- | --- | --- |
 | stored final grade | 54 | ×1.52 | 0.935 | 1 | baseline |
+| stored computed grade (no floors) | 54 | ×1.34 | 0.900 | 0.881 (0.792 to 0.965) | beats the baseline |
 | no grade | 54 | ×1.59 | 0.925 | 1.04 (0.918 to 1.20) | no better than noise |
 | shipped weights, rounded | 54 | ×1.29 | 0.905 | 0.850 (0.783 to 0.933) | beats the baseline |
 | shipped weights, unrounded | 54 | ×1.36 | 0.918 | 0.891 (0.775 to 0.993) | beats the baseline |
@@ -61,6 +65,8 @@ Log-linear per piece: builder cost on [grade, log builder price ratio], reviewer
 | category history | 25 | ×1.45 | 1.00 | 1.05 (0.874 to 1.40) | no better than noise |
 | category reversibility | 25 | ×1.47 | 1.02 | 1.06 (0.857 to 1.26) | no better than noise |
 | category silent_failure | 25 | ×1.40 | 1.01 | 1.01 (0.824 to 1.22) | no better than noise |
+
+Floors lifted the grade of 53 of 191 pieces. The stored computed grade differs from the stored final grade only by them, so its ratio is what the floors do to the forecast of builders+reviewers cost (below 1: the grade predicts better without them): stored computed grade (no floors) ÷ stored final grade median miss: 0.881 (95% interval 0.792 to 0.965): beats the baseline.
 
 ### Searched weights for builders+reviewers cost
 
@@ -94,6 +100,7 @@ Stability is over the 54 outer folds.
 | formula | n | median miss | bias | ÷ stored final (95% interval) | verdict |
 | --- | --- | --- | --- | --- | --- |
 | stored final grade | 54 | ×1.64 | 1.00 | 1 | baseline |
+| stored computed grade (no floors) | 54 | ×1.63 | 0.969 | 0.996 (0.836 to 1.06) | no better than noise |
 | no grade | 54 | ×1.71 | 0.957 | 1.05 (0.842 to 1.26) | no better than noise |
 | shipped weights, rounded | 54 | ×1.57 | 0.962 | 0.961 (0.829 to 1.08) | no better than noise |
 | shipped weights, unrounded | 54 | ×1.50 | 0.994 | 0.916 (0.810 to 1.02) | no better than noise |
@@ -114,6 +121,8 @@ Stability is over the 54 outer folds.
 | category history | 25 | ×1.50 | 1.04 | 1.03 (0.778 to 1.41) | no better than noise |
 | category reversibility | 25 | ×1.45 | 1.03 | 0.996 (0.808 to 1.37) | no better than noise |
 | category silent_failure | 25 | ×1.53 | 1.04 | 1.05 (0.783 to 1.28) | no better than noise |
+
+Floors lifted the grade of 53 of 191 pieces. The stored computed grade differs from the stored final grade only by them, so its ratio is what the floors do to the forecast of sum of piece durations (below 1: the grade predicts better without them): stored computed grade (no floors) ÷ stored final grade median miss: 0.996 (95% interval 0.836 to 1.06): no better than noise.
 
 ### Searched weights for sum of piece durations
 
@@ -141,6 +150,10 @@ searched weights (nested) ÷ stored final grade median miss: 0.915 (95% interval
 | silent_failure | 0 | 0 | 0 | 0 | 0 | 77.8% |
 
 Stability is over the 54 outer folds.
+
+## How many comparisons
+
+This page makes 44 comparisons against the stored final grade at 95% with no correction for multiplicity, so about 2.20 of them could look like a win by chance alone. The weighted-mean formulas (shipped weights rounded and unrounded, stored mean, equal weights) are nearly the same number per piece, so where they win together that is one finding, not four.
 
 ## Caveat: grades also route
 

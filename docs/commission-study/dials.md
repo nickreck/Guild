@@ -79,6 +79,8 @@
 | 3 | 3 | $9.12 | 0.353 | -0.337 (-1.20 to 0.202) | -0.415 (-1.64 to 0.270) |
 | 4 | 6 | $6.23 | 0.350 | -0.249 (-0.510 to 0.0313) | -0.240 (-0.633 to 0.170) |
 
+These tables give 32 coefficient intervals at 95% with no correction for multiplicity, so about 1.60 of them could exclude 0 by chance alone.
+
 ## Dial experiment arms
 
 | arm | commissions |

@@ -56,15 +56,22 @@ func scores(g factory.Grade) []float64 {
 	return out
 }
 
-// trueFacts counts the distinct facts the planner or code set.
-func trueFacts(g factory.Grade) float64 {
+// trueFacts counts the distinct facts the planner or code set. ok is false when the grade
+// carries no fact record at all (neither facts nor any category's yes or code list), so an old
+// grade is missing, not a grade with no true fact.
+func trueFacts(g factory.Grade) (float64, bool) {
+	recorded := g.Facts != nil
 	seen := map[string]bool{}
 	for _, c := range g.Categories {
+		recorded = recorded || c.Yes != nil || c.Code != nil
 		for _, id := range slices.Concat(c.Yes, c.Code) {
 			seen[id] = true
 		}
 	}
-	return float64(len(seen))
+	for _, f := range g.Facts {
+		seen[f.ID] = true
+	}
+	return float64(len(seen)), recorded
 }
 
 func topTwoMean(g factory.Grade) (float64, bool) {
@@ -118,10 +125,16 @@ var storedFinal = gradeFormula{"stored final grade", func(g factory.Grade, _ wir
 	return float64(g.Final), true
 }}
 
+// storedComputed is the stored weighted-mean grade before the floors lift it.
+var storedComputed = gradeFormula{"stored computed grade (no floors)", func(g factory.Grade, _ wire.PieceRecord) (float64, bool) {
+	return float64(g.Computed), true
+}}
+
 // gradeFormulas are the formulas compared, each category of cats scored alone last.
 func gradeFormulas(cats []string) []gradeFormula {
 	fs := []gradeFormula{
 		storedFinal,
+		storedComputed,
 		{"no grade", func(factory.Grade, wire.PieceRecord) (float64, bool) { return 0, true }},
 		{"shipped weights, rounded", gradeOnly(func(g factory.Grade) (float64, bool) {
 			n, ok := shippedGrade(g)
@@ -132,7 +145,7 @@ func gradeFormulas(cats []string) []gradeFormula {
 		{"equal weights", gradeOnly(equalMean)},
 		{"max category", gradeOnly(maxScore)},
 		{"top-2 mean", gradeOnly(topTwoMean)},
-		{"true facts", gradeOnly(func(g factory.Grade) (float64, bool) { return trueFacts(g), true })},
+		{"true facts", gradeOnly(trueFacts)},
 		{"tier", func(_ factory.Grade, r wire.PieceRecord) (float64, bool) { return float64(r.Tier), r.Tier > 0 }},
 	}
 	for _, id := range cats {
@@ -464,16 +477,52 @@ func rubricSection(cs []Commission, seed uint64) Section {
 	fmt.Fprintf(&b, "The shipped weights, rounded as Guild rounds, give a grade other than the stored computed grade on %d of %d pieces graded on the shipped categories, and on %d of %d pieces graded on a rubric with other categories (those rubrics carry their own weights, so a difference there is expected).\n\n",
 		rc.shippedMismatch, rc.shipped, rc.otherMismatch, rc.other)
 	b.WriteString("A category missing from a piece's rubric version is missing, not scored as 1: weighted means use the categories the piece has, and a single-category formula skips pieces without it.\n\n")
+	fmt.Fprintf(&b, "The true-facts formula skips %d of %d pieces whose stored grade carries no fact record, and a commission with such a piece is not scored on it.\n\n",
+		piecesWithout(cs, trueFacts), pieces)
 
 	formulas := gradeFormulas(cats)
 	b.WriteString(pieceTable(cs, formulas))
 	for _, rt := range rolledTargets {
 		b.WriteString(rolledTable(cs, formulas, rt.target, rt.parts, seed))
+		b.WriteString(floorsLine(cs, rt.target, rt.parts, seed))
 		b.WriteString(searchReport(cs, rt.target, rt.parts, cats, seed))
 	}
+	b.WriteString("## How many comparisons\n\n")
+	fmt.Fprintf(&b, "This page makes %d comparisons against the stored final grade at 95%% with no correction for multiplicity, so about %s of them could look like a win by chance alone. The weighted-mean formulas (shipped weights rounded and unrounded, stored mean, equal weights) are nearly the same number per piece, so where they win together that is one finding, not four.\n\n",
+		len(rolledTargets)*len(formulas), num(float64(len(rolledTargets)*len(formulas))/20))
 	b.WriteString("## Caveat: grades also route\n\n")
 	b.WriteString("The final grade also picks the builder's model and effort, so a different weighting would change which model builds a piece and hence what it costs. This offline study sees only how well a grade predicts cost and time under the routing that happened; it cannot see that causal effect.\n")
 	return Section{Topic: "rubric", Title: "Rubrics, grade formulas and weights", Body: b.String()}
+}
+
+// piecesWithout counts the merged pieces whose grade the formula cannot read.
+func piecesWithout(cs []Commission, of func(factory.Grade) (float64, bool)) int {
+	n := 0
+	for _, c := range cs {
+		for _, r := range c.Pieces {
+			if _, ok := of(c.Grades[r.PieceID]); !ok {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// floorsLine reads the stored computed grade against the stored final grade: they differ only
+// by the floors (final = max(computed, floor)).
+func floorsLine(cs []Commission, t Target, parts []piecePart, seed uint64) string {
+	lifted, pieces := 0, 0
+	for _, c := range cs {
+		for _, r := range c.Pieces {
+			g := c.Grades[r.PieceID]
+			pieces++
+			lifted += b2i(g.Final > g.Computed)
+		}
+	}
+	computed := Evaluate(cs, t, &rolled{formula: storedComputed, parts: parts})
+	final := Evaluate(cs, t, &rolled{formula: storedFinal, parts: parts})
+	return fmt.Sprintf("Floors lifted the grade of %d of %d pieces. The stored computed grade differs from the stored final grade only by them, so its ratio is what the floors do to the forecast of %s (below 1: the grade predicts better without them): %s\n\n",
+		lifted, pieces, t.Name, compareLine(computed, final, seed))
 }
 
 // pieceTable is each formula's out-of-sample miss per piece: builder cost on [1, g, log builder

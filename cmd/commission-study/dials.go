@@ -194,9 +194,14 @@ func dialsSection(cs []Commission, seed uint64) Section {
 	b.WriteString("**Observational.** The owner chose these settings per request, and the settings changed over time alongside the code, the rubrics and the models. A level's difference mixes its effect with the kind of request it was used for, so nothing here is causal. Coefficients control for log pieces and the mean final grade only.\n\n")
 	fmt.Fprintf(&b, "%d commissions. Coefficient: the level's log difference from the reference level (the most common one) in a log-linear model on [log pieces, mean grade, level], with a 95%% bootstrap interval over commissions (%d resamples). A level with fewer than %d commissions gets none.\n\n",
 		len(cs), dialResamples, minLevelN)
+	comparisons := 0
 	for i, d := range studiedDials {
-		b.WriteString(dialTable(cs, d, rand.New(rand.NewPCG(seed, uint64(i)))))
+		text, n := dialTable(cs, d, rand.New(rand.NewPCG(seed, uint64(i))))
+		b.WriteString(text)
+		comparisons += n
 	}
+	fmt.Fprintf(&b, "These tables give %d coefficient intervals at 95%% with no correction for multiplicity, so about %s of them could exclude 0 by chance alone.\n\n",
+		comparisons, num(float64(comparisons)/20))
 	b.WriteString("## Dial experiment arms\n\n")
 	arms := map[string]int{}
 	for _, c := range cs {
@@ -211,8 +216,9 @@ func dialsSection(cs []Commission, seed uint64) Section {
 	return Section{Topic: "dials", Title: "Dials and settings (observational)", Body: b.String()}
 }
 
-// dialTable is one dial's levels: n, median cost and wall time, and each level's coefficients.
-func dialTable(cs []Commission, d dial, rng *rand.Rand) string {
+// dialTable is one dial's levels: n, median cost and wall time, and each level's coefficients,
+// with how many coefficients it gives.
+func dialTable(cs []Commission, d dial, rng *rand.Rand) (string, int) {
 	costRef, costFx := dialEffects(cs, d, totalCost, rng)
 	timeRef, timeFx := dialEffects(cs, d, wallTime, rng)
 	byLevel := map[string][]Commission{}
@@ -230,7 +236,7 @@ func dialTable(cs []Commission, d dial, rng *rand.Rand) string {
 			effectCell(level, len(group), timeRef, timeFx)})
 	}
 	return "## " + d.name + "\n\n" + table([]string{"level", "n", "median total cost", "median wall hours",
-		"cost coefficient", "time coefficient"}, rows) + "\n"
+		"cost coefficient", "time coefficient"}, rows) + "\n", len(costFx) + len(timeFx)
 }
 
 func medianAmount(cs []Commission, t Target) float64 {
