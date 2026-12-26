@@ -82,14 +82,6 @@ func TestDBTakesASnapshotAndRefusesAMissingOne(t *testing.T) {
 	}
 }
 
-func TestEveryStubSaysItIsNotBuilt(t *testing.T) {
-	for name, s := range map[string]study{"cost": runCost, "time": runTime, "rubric": runRubric, "sandbox": runSandbox} {
-		if _, err := s(Dataset{}, Options{}); !errors.Is(err, errNotBuilt) {
-			t.Errorf("%s: %v, want errNotBuilt", name, err)
-		}
-	}
-}
-
 // mockOpener opens the fixture store whatever the path, and records that it was closed.
 func mockOpener(api store.API) (opener, *bool) {
 	closed := new(bool)
@@ -103,16 +95,26 @@ type closerFunc func() error
 func (f closerFunc) Close() error { return f() }
 
 func TestStudyAllReportsWhichStudiesAreNotBuilt(t *testing.T) {
-	isolate(t)
-	snap := snapshot(t, filepath.Join(t.TempDir(), "snap.db"))
-	open, closed := mockOpener(fixtureMock(t, fixtureCosts, studied(), planning()))
-	var out bytes.Buffer
-	if err := run([]string{"-db", snap, "-study", "all"}, &out, open); err != nil {
+	out := t.TempDir()
+	fakes := map[string]study{
+		"built": func(Dataset, Options) ([]Section, error) {
+			return []Section{{Topic: "built", Title: "Built", Body: "done"}}, nil
+		},
+		"pending": func(Dataset, Options) ([]Section, error) { return nil, errNotBuilt },
+	}
+	var stdout bytes.Buffer
+	if err := runStudies(Dataset{}, config{study: "all", out: out}, fakes, &stdout); err != nil {
 		t.Fatal(err)
 	}
-	want := "1 commissions kept, 1 work items left out\nnot built: cost, rubric, sandbox, time\n"
-	if out.String() != want || !*closed {
-		t.Errorf("output %q (closed %v), want %q", out.String(), *closed, want)
+	if got, want := stdout.String(), "not built: pending\n"; got != want {
+		t.Errorf("output %q, want %q", got, want)
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "built.md" {
+		t.Errorf("written %v, want only built.md", entries)
 	}
 }
 
