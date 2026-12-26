@@ -38,7 +38,6 @@ var noCorrection = math.Inf(1)
 func micros(v int64) (float64, bool) { return float64(v), v > 0 }
 
 var (
-	totalCost  = Target{"total cost", func(c Commission) (float64, bool) { return micros(c.TotalMicros) }}
 	planCost   = Target{"planning cost", func(c Commission) (float64, bool) { return micros(c.PlanMicros) }}
 	masterCost = Target{"master after planning", func(c Commission) (float64, bool) { return micros(c.MasterMicros) }}
 	afterPlan  = Target{"cost after planning", func(c Commission) (float64, bool) { return micros(c.TotalMicros - c.PlanMicros) }}
