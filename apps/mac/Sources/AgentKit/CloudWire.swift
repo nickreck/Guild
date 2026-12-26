@@ -1246,8 +1246,8 @@ public enum CloudAction: Equatable, Sendable {
         }
     }
 
-    /// Dials carries all eight, as the Mac's own editor sends them; the Mac keeps code review and test level at the
-    /// strictest.
+    /// Dials carries all eight, as the Mac's own editor sends them; the Mac keeps code review, test level and plan
+    /// detail at the strictest.
     struct AutonomyArgs: Codable {
         var level: Int
         var dials: [String: Int]?
@@ -1558,12 +1558,12 @@ public enum CloudRestart: Equatable, Sendable {
 }
 
 extension WorkDials {
-    /// The dials the owner can fine-tune, in display order: every dial but code review and test level, which the Mac keeps
-    /// at the strictest. A phone's editor offers these, as the Mac's offers those GET /v1/work/policy describes.
-    public static let tunableIDs = ids.filter { !qualityIDs.contains($0) }
+    /// The dials the owner can fine-tune, in display order: every dial but code review, test level and plan detail,
+    /// which the Mac keeps at the strictest. A phone's editor offers these, as the Mac's offers those GET /v1/work/policy describes.
+    public static let tunableIDs = ids.filter { !pinnedIDs.contains($0) }
 
     /// The dials always at the strictest.
-    static let qualityIDs: Set<String> = ["code_review", "test_level"]
+    static let pinnedIDs: Set<String> = ["code_review", "test_level", "plan_detail"]
 }
 
 /// Where a command stands. It is pending until the Mac that owns its target answers.
