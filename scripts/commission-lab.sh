@@ -10,8 +10,9 @@
 # /tmp), with the guild home in $LAB/h, the fixture repo in $LAB/code/lab and the binary in
 # $LAB/bin. The daemon runs under env -i (nothing of the calling guild session leaks in) with
 # GUILD_NO_WIRE=1, and it is built with a cloud address nobody listens on, so it never reaches the
-# Guild cloud. Claude runs on its own config in $LAB/claude when that is signed in, else on the
-# real one. Every commission gets a $1 cap. No launch starts once the lab has spent $15, and after
+# Guild cloud. It ships no rubrics (GUILD_NO_DEFAULT_RUBRICS=1) but the lab's routing script,
+# so every builder and reviewer is Haiku at low effort. Claude runs on its own config in
+# $LAB/claude when that is signed in, else on the real one. Every commission gets a $1 cap. No launch starts once the lab has spent $15, and after
 # 90 minutes the open commissions are cancelled. When the run ends (or is interrupted), the daemon
 # is stopped, every process whose environment names the lab's guild home is killed, and the
 # database is copied to $LAB/lab-snap.db for:
@@ -70,9 +71,9 @@ g() { env -i "${labenv[@]}" "$LAB/bin/guild" "$@"; }
 # claude_mode picks the claude config: "lab" when $LAB/claude is signed in, else "real".
 claude_mode() {
   local claude=$1 status
-  status=$(env -i HOME="$HOME" PATH="$PATH" CLAUDE_CONFIG_DIR="$LAB/claude" "$claude" auth status 2>/dev/null || true)
+  status=$(env -i "${baseenv[@]}" CLAUDE_CONFIG_DIR="$LAB/claude" "$claude" auth status 2>/dev/null || true)
   if grep -q '"loggedIn": *true' <<<"$status"; then echo lab; return; fi
-  status=$(env -i HOME="$HOME" PATH="$PATH" "$claude" auth status 2>/dev/null || true)
+  status=$(env -i "${baseenv[@]}" "$claude" auth status 2>/dev/null || true)
   if grep -q '"loggedIn": *true' <<<"$status"; then echo real; return; fi
   die "claude is not signed in (claude auth status)"
 }
@@ -83,7 +84,7 @@ stop_daemon() {
   for _ in $(seq 1 60); do kill -0 "$daemon_pid" 2>/dev/null || break; sleep 0.5; done
   kill_lab "$LAB"
   if [ -f "$LAB/h/guild.db" ] && command -v sqlite3 >/dev/null; then
-    sqlite3 -readonly "$LAB/h/guild.db" ".backup '$LAB/lab-snap.db'"
+    sqlite3 "$LAB/h/guild.db" ".backup '$LAB/lab-snap.db'"
   fi
   echo "processes left under $LAB:"
   ps -axE -o pid=,command= | grep -F "$LAB" | grep -v grep || echo "  none"
@@ -104,13 +105,10 @@ start_daemon() {
 }
 
 configure() {
-  for key in model work_planner_model work_manager_model work_worker_model work_reviewer_model; do
+  for key in model work_planner_model work_manager_model work_worker_model; do
     g config set "$key" haiku >/dev/null
   done
-  g config set work_reviewer_effort low >/dev/null
   g config set work_cost_cap_usd 1 >/dev/null
-  local haiku='[{"model":"haiku","effort":"low"}]'
-  g config set work_routing "{\"1\":$haiku,\"2\":$haiku,\"3\":$haiku,\"4\":$haiku,\"5\":$haiku}" >/dev/null
   mkdir -p "$LAB/code"
   cp -R "$here/fixture" "$LAB/code/lab"
   git -C "$LAB/code/lab" init -q -b main
@@ -186,6 +184,7 @@ lab() {
   local parent=${COMMISSION_LAB_PARENT:-/tmp}
   LAB=$(mktemp -d "$parent/cl.XXXXXX")
   : > "$LAB/$marker"
+  trap 'rm -rf "$LAB"' EXIT
   mkdir -p "$LAB/bin" "$LAB/h"
   if [ -n "${COMMISSION_LAB_GUILD:-}" ]; then
     cp "$COMMISSION_LAB_GUILD" "$LAB/bin/guild"
@@ -194,12 +193,16 @@ lab() {
   fi
   local claude
   claude=$(command -v claude) || die "claude is not installed"
+  # USER and LOGNAME are how claude finds its login in the Keychain.
+  baseenv=(HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" SHELL="${SHELL:-/bin/sh}" PATH="$PATH"
+    TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-en_US.UTF-8}")
   mode=$(claude_mode "$claude")
   echo "LAB=$LAB claude config: $mode"
-  labenv=(HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" SHELL="${SHELL:-/bin/sh}" PATH="$PATH"
-    TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-en_US.UTF-8}" GUILD_HOME="$LAB/h" GUILD_NO_WIRE=1
-    GUILD_EMBEDDER=hash GUILD_CLAUDE_BIN="$claude")
+  labenv=("${baseenv[@]}" GUILD_HOME="$LAB/h" GUILD_NO_WIRE=1 GUILD_EMBEDDER=hash GUILD_CLAUDE_BIN="$claude"
+    GUILD_NO_DEFAULT_RUBRICS=1)
   [ "$mode" = real ] || labenv+=(CLAUDE_CONFIG_DIR="$LAB/claude")
+  mkdir -p "$LAB/h/rubrics/routing"
+  cp "$here/haiku routing.py" "$LAB/h/rubrics/routing/"
   start_daemon
   configure
   local plan=()
